@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 import Foundation
 
 enum Mode: String {
@@ -46,6 +47,7 @@ final class Engine {
     private var baseline: Snapshot?
     private var transaction: Transaction?
     private var lastStatus = ""
+    private var lastAXTrust: Bool?
     private var cooldownUntil: TimeInterval = 0
     var onStatus: ((String) -> Void)?
 
@@ -57,6 +59,29 @@ final class Engine {
     }
 
     private func reset() { baseline = nil; stabilizer.reset(); transaction = nil }
+
+    // Keep all diagnostic file writes on the same serial queue as the engine.
+    // Neither preflight call requests authorization or posts input.
+    func diagnosePermissions(reason: String, promptResult: Bool? = nil) {
+        queue.async { [weak self] in
+            self?.writePermissionDiagnostics(reason: reason, axTrusted: AXIsProcessTrusted(),
+                                             promptResult: promptResult)
+        }
+    }
+
+    private func writePermissionDiagnostics(reason: String, axTrusted: Bool, promptResult: Bool? = nil) {
+        let bundle = Bundle.main
+        let process = ProcessInfo.processInfo
+        let quote: (String) -> String = { String(reflecting: $0) }
+        let prompt = promptResult.map { " promptReturned=\($0)" } ?? ""
+        lastAXTrust = axTrusted
+        log.write("permission reason=\(reason) pid=\(process.processIdentifier) " +
+                  "bundleID=\(quote(bundle.bundleIdentifier ?? "unknown")) " +
+                  "bundlePath=\(quote(bundle.bundleURL.path)) " +
+                  "executablePath=\(quote(bundle.executableURL?.path ?? "unknown")) " +
+                  "os=\(quote(process.operatingSystemVersionString)) " +
+                  "axTrusted=\(axTrusted) postEvent=\(CGPreflightPostEventAccess())" + prompt)
+    }
 
     func setMode(_ value: Mode) {
         queue.async { [weak self] in
@@ -79,7 +104,11 @@ final class Engine {
 
     private func tick() {
         guard mode != .paused else { return }
-        guard AXIsProcessTrusted() else { reset(); report("Accessibility permission required"); return }
+        let axTrusted = AXIsProcessTrusted()
+        if lastAXTrust != axTrusted {
+            writePermissionDiagnostics(reason: "trustChanged", axTrusted: axTrusted)
+        }
+        guard axTrusted else { reset(); report("Accessibility permission required"); return }
         guard mac.stageManagerEnabled() else { reset(); report("Stage Manager is off"); return }
         guard mac.displayCount() == 1 else { reset(); report("Prototype supports one active display only"); return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -205,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.addItem(.separator())
         for (title, selector) in [("Request Accessibility Permission", #selector(requestPermission)),
+                                  ("Log Permission Diagnostics", #selector(logPermissions)),
                                   ("Open Diagnostic Log", #selector(openLog)),
                                   ("Reset Baseline", #selector(resetBaseline)),
                                   ("Quit StageGuard", #selector(quit))] {
@@ -224,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let token = center2.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                         object: nil, queue: .main) { [weak self] _ in self?.engine.invalidate() }
         tokens.append((center2, token))
+        engine.diagnosePermissions(reason: "launch")
         select(.observe) // Every launch starts with no mutations.
     }
     private func select(_ value: Mode) {
@@ -240,8 +271,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func pause() { select(.paused) }
     @objc private func requestPermission() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        let result = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        // The prompt is asynchronous; this return value is not a grant.
+        engine.diagnosePermissions(reason: "request", promptResult: result)
     }
+    @objc private func logPermissions() { engine.diagnosePermissions(reason: "manual") }
     @objc private func resetBaseline() { engine.invalidate() }
     @objc private func openLog() { NSWorkspace.shared.open(engine.log.url) }
     @objc private func quit() { NSApp.terminate(nil) }

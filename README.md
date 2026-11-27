@@ -14,7 +14,24 @@ xcode-select --install
 open build/StageGuard.app
 ```
 
-The build uses the system Swift compiler, links system frameworks, and signs the local app ad hoc. No sudo, Homebrew, dependencies, login item, or SIP changes. The app starts in Observe mode each time. Choose **Request Accessibility Permission** in its SG? menu; allow the app in System Settings → Privacy & Security → Accessibility (on newer systems, Device Control and Data Access). If necessary, relaunch. Rebuilding an ad-hoc signed app can require granting access again.
+The build uses the system Swift compiler, links system frameworks, and signs the local app ad hoc by default. No sudo, Homebrew, dependencies, login item, or SIP changes. The app starts in Observe mode each time.
+
+### Accessibility authorization and signing
+
+Choose **Request Accessibility Permission** in the SG? menu; allow the app in System Settings → Privacy & Security → Accessibility (shown as **Device Control and Data Access** on the macOS 27.2 test bench). If necessary, quit and relaunch the same signed bundle without rebuilding it. StageGuard requires `AXIsProcessTrusted()` to return true before reading stage data or attempting recovery. The prompt's return value and the separate event-posting preflight do not substitute for Accessibility trust.
+
+Rebuilding an ad-hoc signed app can require granting access again. To use an existing persistent code-signing identity in your keychain instead:
+
+```sh
+security find-identity -v -p codesigning
+STAGEGUARD_SIGN_IDENTITY="YOUR_IDENTITY_NAME_OR_SHA1" ./build.sh
+codesign -dr - build/StageGuard.app
+open build/StageGuard.app
+```
+
+Keep the same bundle identifier, signing identity and application path across builds. The build verifies the resulting signature and fails if the requested identity cannot sign; it does not create or install a certificate or silently fall back to ad-hoc signing. Persistent signing may help keep authorization across rebuilds but does not guarantee it.
+
+If the switch is enabled yet StageGuard says Accessibility permission required, select **Log Permission Diagnostics** in the menu and inspect the log. It also records permission diagnostics at launch, after a permission request and when Accessibility trust changes during polling. Look for `axTrusted=` and `postEvent=`, along with the running bundle ID, path, PID and OS version. `promptReturned=false` can be normal before the asynchronous request is approved. Compare the running path with the bundle you authorized. If needed, quit all StageGuard processes and reset only its Accessibility authorization with `tccutil reset Accessibility local.stageguard`; launch the same bundle, request access and authorize again. Do not disable SIP or edit the TCC database. An enabled switch with a false trust result is still an unresolved authorization failure, not permission to bypass the gate.
 
 ## First smoke test
 
@@ -27,7 +44,7 @@ The build uses the system Swift compiler, links system frameworks, and signs the
 
 If `AXAddToStage` reports success but the prior windows stay in the strip, the experimental **Preserve with Shift-click fallback** mode tries one synthetic Shift-click on that group. It requires an unchanged stage, an idle keyboard and pointer, and a fresh accessibility hit test on the exact thumbnail. When a click restores only part of a group, StageGuard checks that the destination and restored windows remain visible before requesting the remaining group. It allows up to four group requests per transition. If an exact thumbnail is unavailable, the fallback can try one native strip-reveal gesture (move the idle pointer to the middle of the left screen edge), then wait and retry the exact thumbnail check once. It never clicks a guessed location or changes window geometry to reveal the strip. A changed snapshot, foreground app, active Space or busy input prevents the retry. This mode can move the pointer or affect focus. The ordinary Preserve mode uses the accessibility action alone.
 
-Log: `~/Library/Logs/StageGuard.log`. It records window IDs, Space IDs, modes and outcomes, not window titles, contents or screenshots. The file remains after quitting. Remove it manually if desired. No network calls are made.
+Log: `~/Library/Logs/StageGuard.log`. It records window IDs, Space IDs, modes, outcomes and permission diagnostics (including local bundle/executable paths, which can contain a username), not window titles, contents or screenshots. Redact personal path components when sharing logs. The file remains after quitting. Remove it manually if desired. No network calls are made.
 
 ## How it works
 
