@@ -1,0 +1,57 @@
+# StageGuard 0.1.0 — experimental
+
+A small, native Swift menu-bar agent for additive activation under Apple's Stage Manager. It is independent of DockPull: it does not intercept Dock actions, change Spaces, or move windows between desktops.
+
+## Build and run
+
+Requires macOS with native Stage Manager and Xcode Command Line Tools. The private Accessibility action and attributes must be exposed by the installed macOS version. macOS 27 has been reported to expose these together; compatibility with older versions is unverified. The first prototype supports one active display only.
+
+```sh
+# If you don't already have Apple's command line tools:
+xcode-select --install
+# After installation, from this directory:
+./build.sh
+open build/StageGuard.app
+```
+
+The build uses the system Swift compiler, links system frameworks, and signs the local app ad hoc. No sudo, Homebrew, dependencies, login item, or SIP changes. The app starts in Observe mode each time. Choose **Request Accessibility Permission** in its SG? menu; allow the app in System Settings → Privacy & Security → Accessibility (on newer systems, Device Control and Data Access). If necessary, relaunch. Rebuilding an ad-hoc signed app can require granting access again.
+
+## First smoke test
+
+1. Turn native Stage Manager on. Temporarily disable DockDoor or other window managers to isolate the experiment. Use a single display.
+2. Open two ordinary apps (e.g. Finder and TextEdit) and manually group them using Stage Manager. Keep a third app in a separate stage. Avoid full-screen windows and minimized windows for this test.
+3. Choose **Observe only**; wait until the status reads Observing. Click the third app in the Dock or create a window using its Dock menu. Allow the stage transition to finish. Open the diagnostic log (preferably after pausing, to avoid introducing another transition). Expected: `transition ... candidates=[[...]]` with the IDs of the displaced stage. If `candidates=[]`, don't enable enforcement yet. Send the relevant log lines and `sw_vers` output.
+4. Recreate the original stage. Choose **Preserve existing windows** and wait until the menu reports Preserving existing windows. Repeat the operation. Expected: the new window stays on stage, and the displaced group reappears; the log records `AXAddToStage accepted` and `Merge verified`. The status is an inference from observed IDs, not a visual proof.
+5. Test opening a new window from a Dock menu, switching apps with Cmd-Tab, and selecting existing windows from an app's Window menu. These are not individually hooked; they are detected by their resulting stage transitions. Check whether the newly opened window retains focus. Focus and geometry are not actively restored by this prototype.
+6. Choose **Pause (native behavior)** before intentionally switching to a separate stage. Pause stops the timer and future merge attempts; it does not undo previous merges. Quit to stop the agent entirely.
+
+If `AXAddToStage` reports success but the prior windows stay in the strip, the experimental **Preserve with Shift-click fallback** mode tries one synthetic Shift-click on that group. It requires an unchanged stage, an idle keyboard and pointer, and a fresh accessibility hit test on the exact thumbnail. When a click restores only part of a group, StageGuard checks that the destination and restored windows remain visible before requesting the remaining group. It allows up to four group requests per transition. This mode can affect the pointer or focus. The ordinary Preserve mode uses the accessibility action alone.
+
+Log: `~/Library/Logs/StageGuard.log`. It records window IDs, Space IDs, modes and outcomes, not window titles, contents or screenshots. The file remains after quitting. Remove it manually if desired. No network calls are made.
+
+## How it works
+
+- A utility-priority serial dispatch queue samples WindowManager Accessibility metadata and CoreGraphics window metadata every 450 ms in Observe/Preserve modes. The timer is disabled in Pause. Actual resource usage needs to be measured on macOS.
+- The snapshot excludes window IDs that appear in the Stage Manager strip and uses ordinary, normal-layer, largely on-screen app windows as the visible-stage approximation. Small, floating, nonstandard or unusual windows may be missed.
+- A read-only dynamically loaded SkyLight `SLSGetActiveSpace` call guards against merging across desktops. Space/display/sleep/session notifications invalidate the baseline. The app does not call private window mutation APIs.
+- Two identical snapshots establish stability. A group becomes eligible only if every member was visible before, is no longer visible, and a new window appeared on the same desktop. Mixed groups are rejected. AX group identity is read from `AXWindowsIDs`, not inferred from window titles or app names.
+- Immediately before each mutation the agent rereads membership. It uses `AXAddToStage` as the primary operation and reserves the synthetic click for the experimental mode. It checks that the destination group remains visible before proceeding and caps attempts. A success return alone is not treated as verified success.
+
+## Limitations and rollback
+
+This is reactive repair, not a WindowManager policy patch. There can be a brief stage switch, and AXAddToStage itself may alter focus or fail. Grouping is modified: native macOS may retain merged groups after the agent is paused or quit. Manually ungroup via the Stage Manager strip if desired. It is not possible to undo all merges automatically in this version. A deliberate sidebar switch and an incidental switch can look identical to the agent; pause first for deliberate switching. Very fast changes, multiple monitors, app windows not represented in the AX strip, and full screen are not supported or not reliable. The agent may misidentify a visible window, so test in Observe first. No guarantee of preventing all displacement or preserving placement/focus. The use of private interfaces is OS-dependent; if data is absent or the active Space cannot be established, no merge is attempted. No SIP changes or injected code are required by this design.
+
+## Development
+
+```sh
+./test.sh
+```
+
+The pure policy and stability checks run with `test.sh`. On the macOS 27.2 test bench, `AXAddToStage` returned success without moving the displaced windows. Three successive Shift-clicks restored all three Finder windows while keeping System Settings visible. The input probe observed no held Shift modifier between clicks. Recovery can stop early if a restored window covers the strip and the next thumbnail is unavailable.
+
+Files: `Sources/Policy.swift` (pure policy), `Sources/MacStage.swift` (metadata and AX integration), `Sources/main.swift` (agent and menu), `Tests/main.swift`, `build.sh`, `test.sh`, `Info.plist`.
+
+Research references (implementation written independently):
+- https://github.com/TheGuyWithoutH/mac-computer-use/blob/main/NOTES.md — reported AXAddToStage action and grouped-thumbnail caveats.
+- https://github.com/ninthspace/stagekeeper — documented SkyLight read methods and Stage Manager/window metadata techniques; repository behavior has changed over time.
+- https://support.apple.com/guide/mac-help/organize-your-mac-desktop-with-stage-manager-mchl534ba392/mac — native Stage Manager semantics.

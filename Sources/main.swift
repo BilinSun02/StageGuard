@@ -1,0 +1,244 @@
+import AppKit
+import ApplicationServices
+import Foundation
+
+enum Mode: String {
+    case paused, observe, preserve, preserveWithShiftClick
+
+    var preserves: Bool { self == .preserve || self == .preserveWithShiftClick }
+}
+
+final class Log {
+    let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/StageGuard.log")
+    func write(_ message: String) {
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
+        NSLog("%@", message)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try Data().write(to: url)
+            }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(line.utf8))
+        } catch { NSLog("StageGuard log: %@", String(describing: error)) }
+    }
+}
+
+struct Transaction {
+    let previous: Snapshot
+    let pending: Set<WindowID>
+    let started: Snapshot
+    let deadline: TimeInterval
+    let foregroundPID: pid_t?
+    var clickAfter: TimeInterval?
+    var attempted = Set<Set<WindowID>>()
+}
+
+final class Engine {
+    private let queue = DispatchQueue(label: "local.stageguard.engine", qos: .utility)
+    private let mac = MacStage()
+    let log = Log()
+    private var timer: DispatchSourceTimer?
+    private var mode: Mode = .paused
+    private var stabilizer = Stabilizer()
+    private var baseline: Snapshot?
+    private var transaction: Transaction?
+    private var lastStatus = ""
+    private var cooldownUntil: TimeInterval = 0
+    var onStatus: ((String) -> Void)?
+
+    private func report(_ status: String) {
+        guard status != lastStatus else { return }
+        lastStatus = status
+        log.write(status)
+        DispatchQueue.main.async { [weak self] in self?.onStatus?(status) }
+    }
+
+    private func reset() { baseline = nil; stabilizer.reset(); transaction = nil }
+
+    func setMode(_ value: Mode) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.timer?.cancel(); self.timer = nil
+            self.mode = value; self.reset(); self.cooldownUntil = 0
+            self.log.write("mode=\(value.rawValue)")
+            if value == .paused { self.report("Paused — native behavior"); return }
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.schedule(deadline: .now(), repeating: .milliseconds(450), leeway: .milliseconds(100))
+            timer.setEventHandler { [weak self] in self?.tick() }
+            self.timer = timer; timer.resume()
+        }
+    }
+
+    // Space switches, sleep/wake and display changes invalidate the old baseline.
+    func invalidate() {
+        queue.async { self.reset(); self.cooldownUntil = ProcessInfo.processInfo.systemUptime + 1.5 }
+    }
+
+    private func tick() {
+        guard mode != .paused else { return }
+        guard AXIsProcessTrusted() else { reset(); report("Accessibility permission required"); return }
+        guard mac.stageManagerEnabled() else { reset(); report("Stage Manager is off"); return }
+        guard mac.displayCount() == 1 else { reset(); report("Prototype supports one active display only"); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= cooldownUntil else { return }
+        guard let reading = mac.read() else { reset(); report("Stage data unavailable — no action taken"); return }
+        let current = reading.snapshot
+        if let tx = transaction, tx.clickAfter != nil,
+           current != tx.started || tx.foregroundPID != NSWorkspace.shared.frontmostApplication?.processIdentifier {
+            transaction?.clickAfter = nil
+        }
+        if let baseline, MergePolicy.stripTemporarilyUnavailable(previous: baseline, current: current) {
+            stabilizer.reset()
+            return
+        }
+        guard stabilizer.ingest(current) else { return }
+        if let before = baseline, before.space != current.space {
+            reset(); baseline = current; report("Desktop changed — baseline reset"); return
+        }
+
+        if var tx = transaction {
+            let anchor = tx.started.visible
+            guard anchor.isSubset(of: current.visible),
+                  current.visible.isSubset(of: anchor.union(tx.previous.visible)) else {
+                transaction = nil; baseline = current
+                log.write("Merge stage changed anchor=\(anchor.sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
+                report("Merge stopped — stage changed"); return
+            }
+            let restored = tx.pending.intersection(current.visible)
+            if restored.isEmpty {
+                // Use the opt-in fallback only on the original, continuously observed stage.
+                if let clickAfter = tx.clickAfter, now >= clickAfter, now < tx.deadline,
+                   let foregroundPID = tx.foregroundPID {
+                    tx.clickAfter = nil; transaction = tx
+                    let result = mac.shiftClick(tx.pending, expected: current, foregroundPID: foregroundPID)
+                    log.write("Shift-click fallback group=\(tx.pending.sorted()) result=\(result.rawValue)")
+                    if result == .posted { stabilizer.reset() }
+                    return
+                }
+                if now >= tx.deadline {
+                    transaction = nil; baseline = current
+                    log.write("Merge timeout unverified=\(tx.pending.sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
+                    report("Merge stopped — windows did not reappear")
+                }
+                return
+            }
+            log.write("Merge progress restored=\(restored.sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
+            if let group = MergePolicy.next(remaining: tx.previous.visible, anchor: anchor,
+                                            space: tx.previous.space, current: current),
+               !tx.attempted.contains(group), tx.attempted.count < 4 {
+                request(group, previous: tx.previous, snapshot: current, attempted: tx.attempted, now: now)
+                return
+            }
+            transaction = nil; baseline = current
+            let missing = tx.previous.visible.subtracting(current.visible)
+            report(missing.isEmpty ? "Merge verified — prior windows visible" : "Merge ended — some prior windows not verified")
+            return
+        }
+
+        guard let previous = baseline else {
+            baseline = current
+            log.write("baseline space=\(current.space) visible=\(current.visible.sorted()) groups=\(current.groups.map { $0.sorted() })")
+            report(mode == .observe ? "Observing — no window changes" : "Preserving existing windows")
+            return
+        }
+        guard previous != current else { return }
+        baseline = current
+        let candidates = MergePolicy.candidates(previous: previous, current: current)
+        log.write("transition space=\(current.space) before=\(previous.visible.sorted()) after=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) candidates=\(candidates.map { $0.sorted() })")
+        guard let group = candidates.first else { return }
+        if mode == .observe { report("Observed displacement — would merge \(group.sorted())"); return }
+        request(group, previous: previous, snapshot: current, now: now)
+    }
+
+    private func request(_ group: Set<WindowID>, previous: Snapshot, snapshot: Snapshot,
+                         attempted: Set<Set<WindowID>> = [], now: TimeInterval) {
+        let foregroundPID = mode == .preserveWithShiftClick ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        guard mode.preserves, mac.add(group, expected: snapshot) == .success else {
+            transaction = nil; baseline = nil; stabilizer.reset()
+            cooldownUntil = ProcessInfo.processInfo.systemUptime + 1
+            report("Merge refused or AX action failed — no retry"); return
+        }
+        transaction = Transaction(previous: previous, pending: group, started: snapshot,
+                                  deadline: now + 4, foregroundPID: foregroundPID,
+                                  clickAfter: foregroundPID.map { _ in now + 2 }, attempted: attempted.union([group]))
+        log.write("AXAddToStage accepted group=\(group.sorted()); awaiting verification")
+        stabilizer.reset()
+        report("Merge requested — verifying")
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let engine = Engine()
+    private var item: NSStatusItem!
+    private var mode: Mode = .observe
+    private let status = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
+    private var choices: [Mode: NSMenuItem] = [:]
+    private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        status.isEnabled = false; menu.addItem(status); menu.addItem(.separator())
+        for (value, title, selector) in [(Mode.preserve, "Preserve existing windows", #selector(preserve)),
+                                          (.observe, "Observe only (diagnostics)", #selector(observe)),
+                                          (.paused, "Pause (native behavior)", #selector(pause)),
+                                          (.preserveWithShiftClick, "Preserve with Shift-click fallback (experimental)", #selector(preserveWithShiftClick))] {
+            let entry = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            entry.target = self; menu.addItem(entry); choices[value] = entry
+        }
+        menu.addItem(.separator())
+        for (title, selector) in [("Request Accessibility Permission", #selector(requestPermission)),
+                                  ("Open Diagnostic Log", #selector(openLog)),
+                                  ("Reset Baseline", #selector(resetBaseline)),
+                                  ("Quit StageGuard", #selector(quit))] {
+            let entry = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            entry.target = self; menu.addItem(entry)
+        }
+        item.menu = menu
+        engine.onStatus = { [weak self] in self?.status.title = $0 }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification,
+                     NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.engine.invalidate() }
+            tokens.append((center, token))
+        }
+        let center2 = NotificationCenter.default
+        let token = center2.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                        object: nil, queue: .main) { [weak self] _ in self?.engine.invalidate() }
+        tokens.append((center2, token))
+        select(.observe) // Every launch starts with no mutations.
+    }
+    private func select(_ value: Mode) {
+        mode = value
+        for (m, entry) in choices { entry.state = m == value ? .on : .off }
+        item.button?.title = value.preserves ? "SG●" : value == .observe ? "SG?" : "SG○"
+        item.button?.toolTip = "StageGuard: \(value.rawValue)"
+        status.title = "Changing mode…"
+        engine.setMode(value)
+    }
+    @objc private func preserve() { select(.preserve) }
+    @objc private func preserveWithShiftClick() { select(.preserveWithShiftClick) }
+    @objc private func observe() { select(.observe) }
+    @objc private func pause() { select(.paused) }
+    @objc private func requestPermission() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+    @objc private func resetBaseline() { engine.invalidate() }
+    @objc private func openLog() { NSWorkspace.shared.open(engine.log.url) }
+    @objc private func quit() { NSApp.terminate(nil) }
+    func applicationWillTerminate(_ notification: Notification) {
+        for (center, token) in tokens { center.removeObserver(token) }
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.setActivationPolicy(.accessory)
+app.delegate = delegate
+app.run()

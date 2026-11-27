@@ -1,0 +1,221 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import CoreGraphics
+import Darwin
+
+struct StageButton {
+    let ids: Set<WindowID>
+    let element: AXUIElement
+}
+
+struct Reading {
+    let snapshot: Snapshot
+    let buttons: [StageButton]
+}
+
+enum StripClickResult: String {
+    case posted, stageChanged, inputBusy, thumbnailUnavailable, eventUnavailable, permissionRequired
+}
+
+// Read-only private API. We never change a Space, window level, or system setting.
+final class SpaceReader {
+    typealias Connection = @convention(c) () -> Int32
+    typealias ActiveSpace = @convention(c) (Int32) -> UInt64
+    private let handle: UnsafeMutableRawPointer?
+    private let connection: Connection?
+    private let active: ActiveSpace?
+
+    init() {
+        let h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL)
+        handle = h
+        if let h = h, let c = dlsym(h, "SLSMainConnectionID") ?? dlsym(h, "CGSMainConnectionID"),
+           let a = dlsym(h, "SLSGetActiveSpace") {
+            connection = unsafeBitCast(c, to: Connection.self)
+            active = unsafeBitCast(a, to: ActiveSpace.self)
+        } else { connection = nil; active = nil }
+    }
+    deinit { if let h = handle { dlclose(h) } }
+    func current() -> UInt64? {
+        guard let c = connection, let a = active else { return nil }
+        let id = a(c()); return id == 0 ? nil : id
+    }
+}
+
+final class MacStage {
+    private let spaces = SpaceReader()
+    private var cachedPID: pid_t?
+    private var cachedRoot: AXUIElement?
+    private let ownPID = ProcessInfo.processInfo.processIdentifier
+
+    func stageManagerEnabled() -> Bool {
+        // Synchronize before checking so Control Center changes are reflected.
+        let domain = "com.apple.WindowManager" as CFString
+        CFPreferencesAppSynchronize(domain)
+        return (CFPreferencesCopyAppValue("GloballyEnabled" as CFString, domain) as? NSNumber)?.boolValue == true
+    }
+
+    func displayCount() -> UInt32? {
+        var count: UInt32 = 0
+        return CGGetActiveDisplayList(0, nil, &count) == .success ? count : nil
+    }
+
+    private func root() -> AXUIElement? {
+        if let pid = cachedPID, let app = NSRunningApplication(processIdentifier: pid),
+           !app.isTerminated, let root = cachedRoot { return root }
+        let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").first
+            ?? NSWorkspace.shared.runningApplications.first { $0.localizedName == "WindowManager" }
+        guard let pid = app?.processIdentifier else { return nil }
+        let element = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(element, 0.20)
+        cachedPID = pid; cachedRoot = element
+        return element
+    }
+
+    private func attribute(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(e, name as CFString, &value) == .success ? value : nil
+    }
+
+    private func ids(_ e: AXUIElement) -> Set<WindowID>? {
+        guard let numbers = attribute(e, "AXWindowsIDs") as? [NSNumber] else { return nil }
+        let ids = Set(numbers.map(\.uint32Value).filter { $0 != 0 })
+        return ids.isEmpty ? nil : ids
+    }
+
+    private func actions(_ e: AXUIElement) -> [String] {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(e, &names) == .success else { return [] }
+        return names as? [String] ?? []
+    }
+
+    // No geometry guessing for Stage Manager membership. Require actual window IDs.
+    private func strip() -> [StageButton]? {
+        guard let root = root(),
+              let children = attribute(root, "AXChildren") as? [AXUIElement] else { return nil }
+        var stack = children.map { ($0, 1) }
+        var seen = 0
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.7
+        var buttons: [StageButton] = []
+        while let (element, depth) = stack.popLast() {
+            seen += 1
+            guard seen <= 400, depth <= 16, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            let role = attribute(element, "AXRole") as? String
+            if role == "AXButton", actions(element).contains("AXAddToStage") {
+                // Unknown or incomplete grouping is unsafe; do not act at all.
+                guard let windowIDs = ids(element) else { return nil }
+                buttons.append(StageButton(ids: windowIDs, element: element))
+            }
+            if let children = attribute(element, "AXChildren") as? [AXUIElement] {
+                stack.append(contentsOf: children.map { ($0, depth + 1) })
+            }
+        }
+        // Reject ambiguous overlapping group membership.
+        var visited = Set<WindowID>()
+        for button in buttons {
+            guard visited.isDisjoint(with: button.ids) else { return nil }
+            visited.formUnion(button.ids)
+        }
+        return buttons
+    }
+
+    // CGWindowList returns metadata only; no screenshots or window titles used.
+    private func visibleWindows(excluding stripIDs: Set<WindowID>) -> Set<WindowID>? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let regularPIDs = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isHidden }.map(\.processIdentifier))
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        var visible = Set<WindowID>()
+        for w in windows {
+            guard let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  !stripIDs.contains(id),
+                  let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  pid != ownPID, regularPIDs.contains(pid),
+                  (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  ((w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0) > 0.05,
+                  let b = w[kCGWindowBounds as String] as? [String: Any],
+                  let x = (b["X"] as? NSNumber)?.doubleValue,
+                  let y = (b["Y"] as? NSNumber)?.doubleValue,
+                  let width = (b["Width"] as? NSNumber)?.doubleValue,
+                  let height = (b["Height"] as? NSNumber)?.doubleValue,
+                  width >= 100, height >= 80 else { continue }
+            let frame = CGRect(x: x, y: y, width: width, height: height)
+            let intersection = screen.intersection(frame)
+            guard !intersection.isNull, intersection.width * intersection.height >= width * height * 0.55 else { continue }
+            visible.insert(id)
+        }
+        return visible
+    }
+
+    func read() -> Reading? {
+        guard let before = spaces.current(), let buttons = strip(),
+              let visible = visibleWindows(excluding: buttons.reduce(into: Set<WindowID>()) { $0.formUnion($1.ids) }),
+              spaces.current() == before else { return nil }
+        return Reading(snapshot: Snapshot(space: before, visible: visible,
+                                           groups: Set(buttons.map(\.ids))), buttons: buttons)
+    }
+
+    private func currentButton(_ ids: Set<WindowID>, expected: Snapshot,
+                               foregroundPID: pid_t? = nil) -> StageButton? {
+        guard stageManagerEnabled(), displayCount() == 1, spaces.current() == expected.space,
+              let fresh = read(), fresh.snapshot == expected,
+              let match = fresh.buttons.first(where: { $0.ids == ids }),
+              spaces.current() == expected.space,
+              foregroundPID.map({ NSWorkspace.shared.frontmostApplication?.processIdentifier == $0 }) ?? true else { return nil }
+        return match
+    }
+
+    func add(_ ids: Set<WindowID>, expected: Snapshot) -> AXError? {
+        guard let match = currentButton(ids, expected: expected) else { return nil }
+        return AXUIElementPerformAction(match.element, "AXAddToStage" as CFString)
+    }
+
+    func shiftClick(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t) -> StripClickResult {
+        guard CGPreflightPostEventAccess() else { return .permissionRequired }
+        guard let button = currentButton(ids, expected: expected, foregroundPID: foregroundPID),
+              let root = root() else { return .stageChanged }
+        guard let position = attribute(button.element, "AXPosition"), CFGetTypeID(position) == AXValueGetTypeID(),
+              let size = attribute(button.element, "AXSize"), CFGetTypeID(size) == AXValueGetTypeID() else {
+            return .thumbnailUnavailable
+        }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent),
+              extent.width >= 12, extent.height >= 12 else { return .thumbnailUnavailable }
+        let frame = CGRect(origin: origin, size: extent)
+        let target = CGPoint(x: frame.midX, y: frame.midY)
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        var hit: AXUIElement?
+        guard screen.contains(frame),
+              AXUIElementCopyElementAtPosition(root, Float(target.x), Float(target.y), &hit) == .success,
+              let hit, CFEqual(hit, button.element) else { return .thumbnailUnavailable }
+
+        let input: CGEventSourceStateID = .combinedSessionState
+        let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
+        let mouseButtons: [CGMouseButton] = [.left, .right, .center]
+        guard CGEventSource.flagsState(input).intersection(modifiers).isEmpty,
+              mouseButtons.allSatisfy({ !CGEventSource.buttonState(input, button: $0) }),
+              CGEventSource.secondsSinceLastEventType(input, eventType: .mouseMoved) >= 0.6,
+              CGEventSource.secondsSinceLastEventType(input, eventType: .keyDown) >= 0.6 else { return .inputBusy }
+        guard spaces.current() == expected.space,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID else { return .stageChanged }
+        // Keep the synthetic Shift flag in its own event source rather than the hardware state table.
+        guard let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: target, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: target, mouseButton: .left),
+              let release = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Shift), keyDown: false) else {
+            return .eventUnavailable
+        }
+        down.flags = .maskShift
+        up.flags = .maskShift
+        down.setIntegerValueField(.mouseEventClickState, value: 1)
+        up.setIntegerValueField(.mouseEventClickState, value: 1)
+        // WindowServer can retain the mouse events' Shift flag after mouse-up.
+        release.type = .flagsChanged
+        release.flags = []
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        release.post(tap: .cghidEventTap)
+        return .posted
+    }
+}
