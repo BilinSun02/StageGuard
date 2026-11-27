@@ -30,9 +30,9 @@ struct Transaction {
     let previous: Snapshot
     let pending: Set<WindowID>
     let started: Snapshot
-    let deadline: TimeInterval
+    var deadline: TimeInterval
     let foregroundPID: pid_t?
-    var clickAfter: TimeInterval?
+    var fallback: ShiftFallback?
     var attempted = Set<Set<WindowID>>()
 }
 
@@ -86,9 +86,9 @@ final class Engine {
         guard now >= cooldownUntil else { return }
         guard let reading = mac.read() else { reset(); report("Stage data unavailable — no action taken"); return }
         let current = reading.snapshot
-        if let tx = transaction, tx.clickAfter != nil,
+        if let tx = transaction, tx.fallback != nil,
            current != tx.started || tx.foregroundPID != NSWorkspace.shared.frontmostApplication?.processIdentifier {
-            transaction?.clickAfter = nil
+            transaction?.fallback?.cancel()
         }
         if let baseline, MergePolicy.stripTemporarilyUnavailable(previous: baseline, current: current) {
             stabilizer.reset()
@@ -110,12 +110,25 @@ final class Engine {
             let restored = tx.pending.intersection(current.visible)
             if restored.isEmpty {
                 // Use the opt-in fallback only on the original, continuously observed stage.
-                if let clickAfter = tx.clickAfter, now >= clickAfter, now < tx.deadline,
-                   let foregroundPID = tx.foregroundPID {
-                    tx.clickAfter = nil; transaction = tx
-                    let result = mac.shiftClick(tx.pending, expected: current, foregroundPID: foregroundPID)
-                    log.write("Shift-click fallback group=\(tx.pending.sorted()) result=\(result.rawValue)")
-                    if result == .posted { stabilizer.reset() }
+                if let foregroundPID = tx.foregroundPID,
+                   let attempt = tx.fallback?.take(now: now, deadline: tx.deadline) {
+                    let result = mac.shiftClick(tx.pending, expected: current, foregroundPID: foregroundPID,
+                                                afterReveal: attempt == .afterReveal)
+                    log.write("Shift-click fallback group=\(tx.pending.sorted()) result=\(result.rawValue) attempt=\(attempt.rawValue)")
+                    if result == .posted {
+                        stabilizer.reset()
+                    } else if result == .thumbnailUnavailable, attempt == .initial {
+                        let reveal = mac.revealStrip(tx.pending, expected: current, foregroundPID: foregroundPID)
+                        log.write("Shift-click strip reveal group=\(tx.pending.sorted()) result=\(reveal.rawValue)")
+                        if reveal == .posted {
+                            let revealedAt = ProcessInfo.processInfo.systemUptime
+                            tx.fallback?.scheduleAfterReveal(now: revealedAt)
+                            // One bounded extension, including animation/idle/stability checks.
+                            tx.deadline = max(tx.deadline, revealedAt + 3)
+                            stabilizer.reset()
+                        }
+                    }
+                    transaction = tx
                     return
                 }
                 if now >= tx.deadline {
@@ -163,7 +176,7 @@ final class Engine {
         }
         transaction = Transaction(previous: previous, pending: group, started: snapshot,
                                   deadline: now + 4, foregroundPID: foregroundPID,
-                                  clickAfter: foregroundPID.map { _ in now + 2 }, attempted: attempted.union([group]))
+                                  fallback: foregroundPID.map { _ in ShiftFallback(now: now) }, attempted: attempted.union([group]))
         log.write("AXAddToStage accepted group=\(group.sorted()); awaiting verification")
         stabilizer.reset()
         report("Merge requested — verifying")

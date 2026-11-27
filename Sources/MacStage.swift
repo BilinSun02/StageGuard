@@ -169,7 +169,42 @@ final class MacStage {
         return AXUIElementPerformAction(match.element, "AXAddToStage" as CFString)
     }
 
-    func shiftClick(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t) -> StripClickResult {
+    private func inputIsIdle() -> Bool {
+        let input: CGEventSourceStateID = .combinedSessionState
+        let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
+        let mouseButtons: [CGMouseButton] = [.left, .right, .center]
+        return CGEventSource.flagsState(input).intersection(modifiers).isEmpty
+            && mouseButtons.allSatisfy { !CGEventSource.buttonState(input, button: $0) }
+            && CGEventSource.secondsSinceLastEventType(input, eventType: .mouseMoved) >= 0.6
+            && CGEventSource.secondsSinceLastEventType(input, eventType: .keyDown) >= 0.6
+    }
+
+    private func stripRevealPoint() -> CGPoint {
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        // Native Stage Manager reveal gesture; avoid hot corners and the Dock.
+        return CGPoint(x: screen.minX, y: screen.midY)
+    }
+
+    // Only move the pointer, never resize, move, minimize or raise a window.
+    // A posted move is not evidence that WindowManager revealed the strip.
+    func revealStrip(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t) -> StripClickResult {
+        guard CGPreflightPostEventAccess() else { return .permissionRequired }
+        guard currentButton(ids, expected: expected, foregroundPID: foregroundPID) != nil else { return .stageChanged }
+        guard inputIsIdle() else { return .inputBusy }
+        guard spaces.current() == expected.space,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID else { return .stageChanged }
+        guard let source = CGEventSource(stateID: .privateState),
+              let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                                 mouseCursorPosition: stripRevealPoint(), mouseButton: .left) else {
+            return .eventUnavailable
+        }
+        move.flags = []
+        move.post(tap: .cghidEventTap)
+        return .posted
+    }
+
+    func shiftClick(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t,
+                    afterReveal: Bool = false) -> StripClickResult {
         guard CGPreflightPostEventAccess() else { return .permissionRequired }
         guard let button = currentButton(ids, expected: expected, foregroundPID: foregroundPID),
               let root = root() else { return .stageChanged }
@@ -190,13 +225,13 @@ final class MacStage {
               AXUIElementCopyElementAtPosition(root, Float(target.x), Float(target.y), &hit) == .success,
               let hit, CFEqual(hit, button.element) else { return .thumbnailUnavailable }
 
-        let input: CGEventSourceStateID = .combinedSessionState
-        let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
-        let mouseButtons: [CGMouseButton] = [.left, .right, .center]
-        guard CGEventSource.flagsState(input).intersection(modifiers).isEmpty,
-              mouseButtons.allSatisfy({ !CGEventSource.buttonState(input, button: $0) }),
-              CGEventSource.secondsSinceLastEventType(input, eventType: .mouseMoved) >= 0.6,
-              CGEventSource.secondsSinceLastEventType(input, eventType: .keyDown) >= 0.6 else { return .inputBusy }
+        guard inputIsIdle() else { return .inputBusy }
+        if afterReveal {
+            // Do not click if the pointer left the reveal edge during the wait.
+            let edge = stripRevealPoint()
+            guard let location = CGEvent(source: nil)?.location,
+                  abs(location.x - edge.x) <= 2, abs(location.y - edge.y) <= 2 else { return .inputBusy }
+        }
         guard spaces.current() == expected.space,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID else { return .stageChanged }
         // Keep the synthetic Shift flag in its own event source rather than the hardware state table.

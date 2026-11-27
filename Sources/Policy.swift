@@ -40,6 +40,40 @@ struct MergePolicy {
     }
 }
 
+// One initial fallback click and, only after an unavailable thumbnail and a
+// successful reveal event, one delayed retry. Cancellation is irreversible.
+struct ShiftFallback {
+    enum Attempt: String { case initial, afterReveal }
+    private enum State {
+        case initial(TimeInterval), initialTaken, retry(TimeInterval), done
+    }
+    private var state: State
+
+    init(now: TimeInterval) { state = .initial(now + 2) }
+
+    mutating func cancel() { state = .done }
+
+    mutating func take(now: TimeInterval, deadline: TimeInterval) -> Attempt? {
+        guard now < deadline else { cancel(); return nil }
+        switch state {
+        case .initial(let due) where now >= due:
+            state = .initialTaken
+            return .initial
+        case .retry(let due) where now >= due:
+            state = .done
+            return .afterReveal
+        default:
+            return nil
+        }
+    }
+
+    mutating func scheduleAfterReveal(now: TimeInterval) {
+        guard case .initialTaken = state else { return }
+        // Let the strip animate and the synthetic mouse-move idle check settle.
+        state = .retry(now + 1)
+    }
+}
+
 // Require two consecutive identical readings; animations produce transient sets.
 struct Stabilizer {
     private var last: Snapshot?
