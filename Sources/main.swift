@@ -360,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                           (.paused, "Pause (native behavior)", #selector(pause)),
                                           (.preserveWithShiftClick, "Preserve with Shift-click fallback (experimental)", #selector(preserveWithShiftClick)),
                                           (.preserveWithDrag, "Preserve with drag fallback (no Shift, experimental)", #selector(preserveWithDrag)),
-                                          (.dragDiagnostic, "Drag diagnostic only (no AX, one attempt)", #selector(dragDiagnostic))] {
+                                          (.dragDiagnostic, "Drag diagnostic only (no AXAddToStage, one attempt)", #selector(dragDiagnostic))] {
             let entry = NSMenuItem(title: title, action: selector, keyEquivalent: "")
             entry.target = self; menu.addItem(entry); choices[value] = entry
         }

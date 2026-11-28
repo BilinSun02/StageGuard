@@ -17,7 +17,13 @@ check(RecoveryStrategy.accessibilityFirst.usesAXAddToStage &&
 check(!RecoveryStrategy.dragDiagnostic.usesAXAddToStage &&
       !RecoveryStrategy.dragDiagnostic.allowsStripRevealRetry &&
       RecoveryStrategy.dragDiagnostic.isOneShot,
-      "drag diagnostic bypasses AX and permits exactly one gesture without reveal retry")
+      "drag diagnostic bypasses AXAddToStage and permits exactly one gesture without reveal retry")
+var diagnosticAttempt = ShiftFallback(now: 20)
+check(diagnosticAttempt.take(now: 22, deadline: 28) == .initial,
+      "drag diagnostic becomes eligible after its bounded settle delay")
+check(!diagnosticAttempt.isPending &&
+      diagnosticAttempt.take(now: 23, deadline: 28) == nil,
+      "drag diagnostic cannot retry unless a reveal retry is explicitly scheduled")
 
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
