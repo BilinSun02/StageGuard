@@ -357,7 +357,7 @@ final class MacStage {
             return .eventUnavailable
         }
         let plan = "Drag plan group=\(ids.sorted()) source=(\(start.x),\(start.y)) " +
-            "destination=(\(end.x),\(end.y)) eventTap=cghid eventSource=privateState " +
+            "destination=(\(end.x),\(end.y)) eventTap=cgSession eventSource=privateState " +
             "eventTypes=\(events.map { $0.type.rawValue }) originalEventNumbers=\(assignment.originalNumbers) " +
             "assignedEventNumber=\(assignment.number) readBackEventNumbers=\(assignment.readBackNumbers) " +
             "clickStates=\(events.map { $0.getIntegerValueField(.mouseEventClickState) }) " +
@@ -372,18 +372,28 @@ final class MacStage {
             log(plan + " result=inputBusy")
             return .inputBusy
         }
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        down.post(tap: .cghidEventTap)
+        // Experiment B: use the session posting location for the complete
+        // drag. Keep the source, geometry, event numbers, timestamps and
+        // intended spacing unchanged to isolate the posting location.
+        var trace = DragSubmissionTrace()
+        let now = { ProcessInfo.processInfo.systemUptime }
+        let timestamp: (CGEvent) -> UInt64 = { $0.timestamp }
+        let post: (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }
+        let startedAt = now()
+        trace.submit(down, now: now, timestamp: timestamp, post: post)
         // Always submit mouse-up before writing diagnostics. Submission does
         // not establish delivery or native Stage Manager grouping.
         defer {
-            up.post(tap: .cghidEventTap)
-            let durationMs = (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
-            log(plan + " result=submitted durationMs=\(durationMs) mouseUpSubmitted=true")
+            trace.submit(up, now: now, timestamp: timestamp, post: post)
+            let durationMs = (now() - startedAt) * 1000
+            log(plan + " result=submitted durationMs=\(durationMs) mouseUpSubmitted=true " +
+                "submitTimestampsNs=\(trace.samples.map { $0.beforeTimestamp }) " +
+                "localAfterPostTimestampsNs=\(trace.samples.map { $0.afterTimestamp }) " +
+                "postCallDurationsMs=\(trace.callDurationsMs) interPostGapsMs=\(trace.interCallGapsMs)")
         }
         for event in events.dropFirst().dropLast() {
             Thread.sleep(forTimeInterval: 0.012)
-            event.post(tap: .cghidEventTap)
+            trace.submit(event, now: now, timestamp: timestamp, post: post)
         }
         return .posted
     }

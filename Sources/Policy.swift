@@ -111,6 +111,39 @@ struct DragEventNumberAllocator {
     }
 }
 
+// Local submission telemetry only: the event object can be unchanged even
+// when WindowServer accepts, rewrites, or discards the submitted event.
+struct DragSubmissionTrace {
+    struct Sample {
+        let beforeUptime: TimeInterval
+        let afterUptime: TimeInterval
+        let beforeTimestamp: UInt64
+        let afterTimestamp: UInt64
+    }
+
+    private(set) var samples: [Sample] = []
+
+    init() { samples.reserveCapacity(14) }
+
+    mutating func submit<Event>(_ event: Event, now: () -> TimeInterval,
+                                timestamp: (Event) -> UInt64, post: (Event) -> Void) {
+        let beforeTimestamp = timestamp(event)
+        let beforeUptime = now()
+        post(event)
+        let afterUptime = now()
+        samples.append(Sample(beforeUptime: beforeUptime, afterUptime: afterUptime,
+                              beforeTimestamp: beforeTimestamp, afterTimestamp: timestamp(event)))
+    }
+
+    var callDurationsMs: [Double] {
+        samples.map { ($0.afterUptime - $0.beforeUptime) * 1000 }
+    }
+
+    var interCallGapsMs: [Double] {
+        zip(samples, samples.dropFirst()).map { ($1.beforeUptime - $0.afterUptime) * 1000 }
+    }
+}
+
 // One initial fallback gesture and, only after an unavailable thumbnail and a
 // successful reveal event, one delayed retry. Cancellation is irreversible.
 struct ShiftFallback {

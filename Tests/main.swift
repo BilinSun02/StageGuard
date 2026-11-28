@@ -139,3 +139,35 @@ let nativeAssignment = nativeNumbers.assign(to: nativeEvents,
 check(nativeAssignment.isConsistent && nativeAssignment.readBackNumbers == [120, 120, 120],
       "real CGEvent down drag and up retain shared number without posting")
 #endif
+
+// Simulate the posting boundary without posting real mouse input. Separate
+// time spent in CGEventPost from time spent between calls; zero timestamps
+// are recorded as observed and never interpreted as delivery confirmation.
+final class TraceEvent {
+    let id: Int
+    var timestamp: UInt64
+    init(_ id: Int, _ timestamp: UInt64) { self.id = id; self.timestamp = timestamp }
+}
+var trace = DragSubmissionTrace()
+var clock: TimeInterval = 10
+var submitted: [Int] = []
+let traceEvents = (0..<14).map { TraceEvent($0, 0) }
+for event in traceEvents {
+    if event.id != 0 && event.id != 13 { clock += 0.012 }
+    trace.submit(event, now: { clock }, timestamp: { $0.timestamp }, post: {
+        submitted.append($0.id)
+        clock += 0.027
+        // Simulate an API that changes the local event object's timestamp.
+        if $0.id == 13 { $0.timestamp = 100 }
+    })
+}
+check(submitted == Array(0..<14) && trace.samples.count == 14, "trace submits each event exactly once in order including mouse-up")
+check(trace.samples.allSatisfy { $0.beforeTimestamp == 0 }, "trace records zero timestamps without inventing values")
+check(trace.samples.dropLast().allSatisfy { $0.afterTimestamp == 0 } && trace.samples.last?.afterTimestamp == 100,
+      "trace distinguishes local timestamps before and after submission")
+check(trace.callDurationsMs.count == 14 && trace.callDurationsMs.allSatisfy { abs($0 - 27) < 0.001 },
+      "trace measures posting overhead separately")
+check(trace.interCallGapsMs.count == 13 && trace.interCallGapsMs.dropLast().allSatisfy { abs($0 - 12) < 0.001 },
+      "trace measures intentional inter-event gaps")
+check(abs(trace.interCallGapsMs.last!) < 0.001, "trace captures immediate release after final drag event")
+check(DragSubmissionTrace().interCallGapsMs.isEmpty, "empty submission trace has no gaps")
