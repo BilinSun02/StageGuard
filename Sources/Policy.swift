@@ -8,6 +8,17 @@ struct Snapshot: Equatable {
     let groups: Set<Set<WindowID>>
 }
 
+// Recovery route is explicit. The diagnostic route is intentionally one-shot:
+// it never invokes AXAddToStage and never attempts a strip-reveal retry.
+enum RecoveryStrategy: Equatable {
+    case accessibilityFirst
+    case dragDiagnostic
+
+    var usesAXAddToStage: Bool { self == .accessibilityFirst }
+    var allowsStripRevealRetry: Bool { self == .accessibilityFirst }
+    var isOneShot: Bool { self == .dragDiagnostic }
+}
+
 // All decisions are pure and can be tested without macOS.
 struct MergePolicy {
     static func stripTemporarilyUnavailable(previous: Snapshot, current: Snapshot) -> Bool {

@@ -10,6 +10,15 @@ func check(_ condition: @autoclosure () -> Bool, _ name: String) {
     guard condition() else { fatalError("FAIL: \(name)") }
     print("PASS: \(name)")
 }
+check(RecoveryStrategy.accessibilityFirst.usesAXAddToStage &&
+      RecoveryStrategy.accessibilityFirst.allowsStripRevealRetry &&
+      !RecoveryStrategy.accessibilityFirst.isOneShot,
+      "ordinary recovery remains AX-first with its bounded reveal retry")
+check(!RecoveryStrategy.dragDiagnostic.usesAXAddToStage &&
+      !RecoveryStrategy.dragDiagnostic.allowsStripRevealRetry &&
+      RecoveryStrategy.dragDiagnostic.isOneShot,
+      "drag diagnostic bypasses AX and permits exactly one gesture without reveal retry")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])
