@@ -34,8 +34,9 @@ struct Transaction {
     let pending: Set<WindowID>
     let started: Snapshot
     var deadline: TimeInterval
-    let foregroundPID: pid_t?
+    var foreground: ForegroundGate?
     var fallback: ShiftFallback?
+    var fallbackReason: String
     var revealedAt: TimeInterval?
     var attempted = Set<Set<WindowID>>()
 }
@@ -124,9 +125,28 @@ final class Engine {
         guard now >= cooldownUntil else { return }
         guard let reading = mac.read() else { reset(); report("Stage data unavailable — no action taken"); return }
         let current = reading.snapshot
-        if let tx = transaction, tx.fallback != nil,
-           current != tx.started || tx.foregroundPID != NSWorkspace.shared.frontmostApplication?.processIdentifier {
-            transaction?.fallback?.cancel()
+        if var tx = transaction, tx.fallback?.isPending == true {
+            let observedPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            if current != tx.started {
+                tx.fallback?.cancel()
+                tx.fallbackReason = "snapshotChanged"
+                log.write("Fallback cancelled mode=\(mode.rawValue) reason=snapshotChanged group=\(tx.pending.sorted())")
+            } else if var gate = tx.foreground {
+                let oldState = gate.state
+                gate.observe(observedPID)
+                tx.foreground = gate
+                if oldState != gate.state {
+                    if let pid = gate.pinnedPID {
+                        tx.fallbackReason = "scheduled"
+                        log.write("Fallback foreground pinned mode=\(mode.rawValue) pid=\(pid) group=\(tx.pending.sorted())")
+                    } else if gate.state == .cancelled {
+                        tx.fallback?.cancel()
+                        tx.fallbackReason = "foregroundChanged"
+                        log.write("Fallback cancelled mode=\(mode.rawValue) reason=foregroundChanged observedPID=\(String(describing: observedPID)) group=\(tx.pending.sorted())")
+                    }
+                }
+            }
+            transaction = tx
         }
         if let baseline, MergePolicy.stripTemporarilyUnavailable(previous: baseline, current: current) {
             if let tx = transaction, now >= tx.deadline {
@@ -154,17 +174,20 @@ final class Engine {
             let restored = tx.pending.intersection(current.visible)
             if restored.isEmpty {
                 // Use the opt-in fallback only on the original, continuously observed stage.
-                if let foregroundPID = tx.foregroundPID,
-                   let attempt = tx.fallback?.take(now: now, deadline: tx.deadline) {
+                if let foregroundPID = tx.foreground?.pinnedPID,
+                   let attempt = tx.fallback?.take(now: ProcessInfo.processInfo.systemUptime, deadline: tx.deadline) {
+                    log.write("Fallback invoking mode=\(mode.rawValue) attempt=\(attempt.rawValue) foregroundPID=\(foregroundPID) group=\(tx.pending.sorted())")
                     let result = mac.gesture(tx.pending, expected: current, foregroundPID: foregroundPID,
                                              drag: mode == .preserveWithDrag,
                                              afterReveal: attempt == .afterReveal, revealedAt: tx.revealedAt)
                     log.write("\(mode.gestureName) fallback group=\(tx.pending.sorted()) result=\(result.rawValue) attempt=\(attempt.rawValue)")
+                    tx.fallbackReason = result.rawValue
                     if result == .posted {
                         stabilizer.reset()
                     } else if result == .thumbnailUnavailable, attempt == .initial {
                         let reveal = mac.revealStrip(tx.pending, expected: current, foregroundPID: foregroundPID)
                         log.write("\(mode.gestureName) strip reveal group=\(tx.pending.sorted()) result=\(reveal.rawValue)")
+                        tx.fallbackReason = "reveal:\(reveal.rawValue)"
                         if reveal == .posted {
                             let revealedAt = ProcessInfo.processInfo.systemUptime
                             tx.revealedAt = revealedAt
@@ -180,6 +203,7 @@ final class Engine {
                 if now >= tx.deadline {
                     transaction = nil; baseline = current
                     log.write("Merge timeout unverified=\(tx.pending.subtracting(current.visible).sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
+                    log.write("Fallback terminal mode=\(mode.rawValue) reason=\(tx.fallbackReason) foreground=\(String(describing: tx.foreground?.state)) group=\(tx.pending.sorted())")
                     logOutcome(tx, reading: reading, reason: "timeout")
                     report("Merge stopped — windows did not reappear")
                 }
@@ -189,7 +213,7 @@ final class Engine {
             if let group = MergePolicy.next(remaining: tx.previous.visible, anchor: anchor,
                                             space: tx.previous.space, current: current),
                !tx.attempted.contains(group), tx.attempted.count < 4 {
-                request(group, previous: tx.previous, snapshot: current, attempted: tx.attempted, now: now)
+                request(group, previous: tx.previous, reading: reading, attempted: tx.attempted)
                 return
             }
             transaction = nil; baseline = current
@@ -212,13 +236,20 @@ final class Engine {
         log.write("transition space=\(current.space) before=\(previous.visible.sorted()) after=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) candidates=\(candidates.map { $0.sorted() }) \(reading.diagnostics)")
         guard let group = candidates.first else { return }
         if mode == .observe { report("Observed displacement — would merge \(group.sorted())"); return }
-        request(group, previous: previous, snapshot: current, now: now)
+        request(group, previous: previous, reading: reading)
     }
 
-    private func request(_ group: Set<WindowID>, previous: Snapshot, snapshot: Snapshot,
-                         attempted: Set<Set<WindowID>> = [], now: TimeInterval) {
-        let foregroundPID = mode.usesGesture ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+    private func request(_ group: Set<WindowID>, previous: Snapshot, reading: Reading,
+                         attempted: Set<Set<WindowID>> = []) {
+        let snapshot = reading.snapshot
         guard mode.preserves else { return }
+        // First request: owners of the new stage. Later requests: owners of
+        // the already observed destination plus restored windows; native
+        // grouping may have focused one of those restored windows.
+        let owners = Set(reading.windows.map(\.pid))
+        let foreground = mode.usesGesture
+            ? ForegroundGate(owners: owners, initialPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+            : nil
         let result = mac.add(group, expected: snapshot)
         guard result == .success else {
             transaction = nil; baseline = nil; stabilizer.reset()
@@ -226,10 +257,16 @@ final class Engine {
             log.write("AXAddToStage refused group=\(group.sorted()) result=\(result.map { String($0.rawValue) } ?? "staleSnapshot")")
             report("Merge refused or AX action failed — no retry"); return
         }
+        let acceptedAt = ProcessInfo.processInfo.systemUptime
+        let armed = foreground.map { $0.state != .cancelled } ?? false
+        let reason = !mode.usesGesture ? "modeDisabled" : !armed ? "noDestinationOwners" :
+            foreground?.pinnedPID == nil ? "waitingForDestinationForeground" : "scheduled"
         transaction = Transaction(previous: previous, pending: group, started: snapshot,
-                                  deadline: now + 4, foregroundPID: foregroundPID,
-                                  fallback: foregroundPID.map { _ in ShiftFallback(now: now) }, attempted: attempted.union([group]))
+                                  deadline: acceptedAt + 4, foreground: foreground,
+                                  fallback: armed ? ShiftFallback(now: acceptedAt) : nil,
+                                  fallbackReason: reason, attempted: attempted.union([group]))
         log.write("AXAddToStage accepted group=\(group.sorted()); awaiting verification")
+        log.write("Fallback setup mode=\(mode.rawValue) reason=\(reason) initialPID=\(String(describing: foreground?.initialPID)) owners=\(owners.sorted()) group=\(group.sorted())")
         stabilizer.reset()
         report("Merge requested — verifying")
     }

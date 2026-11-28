@@ -40,6 +40,44 @@ struct MergePolicy {
     }
 }
 
+// Stage membership can settle before NSWorkspace's foreground application.
+// Accept the initial lagging PID only while waiting; never post a gesture
+// until a known destination-stage owner becomes foreground. Once pinned, a
+// change (including nil) is irreversible cancellation.
+struct ForegroundGate {
+    enum State: Equatable {
+        case waiting, pinned(Int32), cancelled
+    }
+
+    let owners: Set<Int32>
+    let initialPID: Int32?
+    private(set) var state: State
+
+    init(owners: Set<Int32>, initialPID: Int32?) {
+        self.owners = owners
+        self.initialPID = initialPID
+        if owners.isEmpty { state = .cancelled }
+        else if let pid = initialPID, owners.contains(pid) { state = .pinned(pid) }
+        else { state = .waiting }
+    }
+
+    mutating func observe(_ pid: Int32?) {
+        switch state {
+        case .waiting:
+            if let pid, owners.contains(pid) { state = .pinned(pid) }
+            else if pid != nil && pid != initialPID { state = .cancelled }
+        case .pinned(let expected):
+            if pid != expected { state = .cancelled }
+        case .cancelled: break
+        }
+    }
+
+    var pinnedPID: Int32? {
+        if case .pinned(let pid) = state { return pid }
+        return nil
+    }
+}
+
 // One initial fallback gesture and, only after an unavailable thumbnail and a
 // successful reveal event, one delayed retry. Cancellation is irreversible.
 struct ShiftFallback {
@@ -50,6 +88,13 @@ struct ShiftFallback {
     private var state: State
 
     init(now: TimeInterval) { state = .initial(now + 2) }
+
+    var isPending: Bool {
+        switch state {
+        case .initial, .retry: return true
+        case .initialTaken, .done: return false
+        }
+    }
 
     mutating func cancel() { state = .done }
 
