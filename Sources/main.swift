@@ -228,8 +228,9 @@ final class Engine {
                 }
                 if now >= tx.deadline {
                     transaction = nil; baseline = current
-                    log.write("Merge timeout unverified=\(tx.pending.subtracting(current.visible).sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
-                    log.write("Fallback terminal mode=\(mode.rawValue) reason=\(tx.fallbackReason) foreground=\(String(describing: tx.foreground?.state)) group=\(tx.pending.sorted())")
+                    let terminalLabel = mode.isDragDiagnostic ? "Drag diagnostic timeout" : "Merge timeout"
+                    log.write("\(terminalLabel) unverified=\(tx.pending.subtracting(current.visible).sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
+                    log.write("\(mode.isDragDiagnostic ? "Drag diagnostic terminal" : "Fallback terminal") mode=\(mode.rawValue) reason=\(tx.fallbackReason) foreground=\(String(describing: tx.foreground?.state)) group=\(tx.pending.sorted())")
                     logOutcome(tx, reading: reading,
                                reason: mode.isDragDiagnostic ? "dragDiagnosticTimeout" : "timeout")
                     report(mode.isDragDiagnostic
