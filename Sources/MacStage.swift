@@ -64,6 +64,8 @@ final class MacStage {
     private var cachedPID: pid_t?
     private var cachedRoot: AXUIElement?
     private let ownPID = ProcessInfo.processInfo.processIdentifier
+    // Accessed only by the engine's serial queue.
+    private var dragNumbers = DragEventNumberAllocator()
 
     func stageManagerEnabled() -> Bool {
         // Synchronize before checking so Control Center changes are reflected.
@@ -231,7 +233,7 @@ final class MacStage {
     // thumbnail hit is required for both gestures; no coordinate-only fallback.
     func gesture(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t,
                  drag: Bool, afterReveal: Bool = false,
-                 revealedAt: TimeInterval? = nil) -> StripClickResult {
+                 revealedAt: TimeInterval? = nil, log: (String) -> Void) -> StripClickResult {
         guard CGPreflightPostEventAccess() else { return .permissionRequired }
         guard let button = currentButton(ids, expected: expected, foregroundPID: foregroundPID),
               let root = root() else { return .stageChanged }
@@ -302,7 +304,7 @@ final class MacStage {
                 guard let location = CGEvent(source: nil)?.location,
                       abs(location.x - edge.x) <= 2, abs(location.y - edge.y) <= 2 else { return .inputBusy }
             }
-            return dragThumbnail(from: target, to: destination)
+            return dragThumbnail(ids, from: target, to: destination, log: log)
         }
         // Keep the synthetic Shift flag in its own event source rather than the hardware state table.
         guard let source = CGEventSource(stateID: .privateState),
@@ -324,7 +326,8 @@ final class MacStage {
         return .posted
     }
 
-    private func dragThumbnail(from start: CGPoint, to end: CGPoint) -> StripClickResult {
+    private func dragThumbnail(_ ids: Set<WindowID>, from start: CGPoint, to end: CGPoint,
+                               log: (String) -> Void) -> StripClickResult {
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                                  mouseCursorPosition: start, mouseButton: .left),
@@ -348,9 +351,36 @@ final class MacStage {
             event.flags = []
             event.setIntegerValueField(.mouseEventClickState, value: 1)
         }
+        guard let assignment = dragNumbers.assign(to: events,
+            read: { $0.getIntegerValueField(.mouseEventNumber) },
+            write: { $0.setIntegerValueField(.mouseEventNumber, value: $1) }) else {
+            return .eventUnavailable
+        }
+        let plan = "Drag plan group=\(ids.sorted()) source=(\(start.x),\(start.y)) " +
+            "destination=(\(end.x),\(end.y)) eventTap=cghid eventSource=privateState " +
+            "eventTypes=\(events.map { $0.type.rawValue }) originalEventNumbers=\(assignment.originalNumbers) " +
+            "assignedEventNumber=\(assignment.number) readBackEventNumbers=\(assignment.readBackNumbers) " +
+            "clickStates=\(events.map { $0.getIntegerValueField(.mouseEventClickState) }) " +
+            "flags=\(events.map { $0.flags.rawValue }) prePostTimestampsNs=\(events.map { $0.timestamp }) " +
+            "plannedDurationMs=144"
+        guard assignment.isConsistent else {
+            log(plan + " result=eventNumberMismatch")
+            return .eventUnavailable
+        }
+        // Avoid diagnostic I/O between the final idle check and mouse-down.
+        guard inputIsIdle() else {
+            log(plan + " result=inputBusy")
+            return .inputBusy
+        }
+        let startedAt = ProcessInfo.processInfo.systemUptime
         down.post(tap: .cghidEventTap)
-        // Always release even if the short drag sequence is interrupted.
-        defer { up.post(tap: .cghidEventTap) }
+        // Always submit mouse-up before writing diagnostics. Submission does
+        // not establish delivery or native Stage Manager grouping.
+        defer {
+            up.post(tap: .cghidEventTap)
+            let durationMs = (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
+            log(plan + " result=submitted durationMs=\(durationMs) mouseUpSubmitted=true")
+        }
         for event in events.dropFirst().dropLast() {
             Thread.sleep(forTimeInterval: 0.012)
             event.post(tap: .cghidEventTap)

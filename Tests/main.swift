@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 func s(_ visible: Set<WindowID>, _ groups: Set<Set<WindowID>> = [], space: UInt64 = 1) -> Snapshot {
     Snapshot(space: space, visible: visible, groups: groups)
@@ -85,3 +88,54 @@ check(stabilizer.ingest(old), "second snapshot stable")
 check(!stabilizer.ingest(s([3])), "changed snapshot not stable")
 stabilizer.reset()
 check(!stabilizer.ingest(s([3])), "reset clears stability")
+
+// The actual field assignment adapter is exercised with unequal initial
+// numbers, a second gesture, and a failed readback (no event posting).
+final class MockDragEvent {
+    var number: Int64
+    init(_ number: Int64) { self.number = number }
+}
+let mockEvents = [MockDragEvent(11)] + (0..<12).map { MockDragEvent(Int64(20 + $0)) } + [MockDragEvent(99)]
+var numbers = DragEventNumberAllocator(startingAt: 42)
+let firstNumbers = numbers.assign(to: mockEvents, read: { $0.number }, write: { $0.number = $1 })!
+check(firstNumbers.originalNumbers == [11] + (20...31).map(Int64.init) + [99], "drag captures original event numbers")
+check(firstNumbers.number == 42 && firstNumbers.isConsistent && mockEvents.allSatisfy { $0.number == 42 }, "down all dragged events and up share one number")
+let secondNumbers = numbers.assign(to: mockEvents, read: { $0.number }, write: { $0.number = $1 })!
+check(secondNumbers.number == 43 && secondNumbers.isConsistent, "next drag gets a different number")
+let failedNumbers = numbers.assign(to: mockEvents, read: { $0.number }, write: { event, number in
+    if event !== mockEvents.last! { event.number = number }
+})!
+check(!failedNumbers.isConsistent, "mismatched mouse-up readback refuses submission")
+var wrappingNumbers = DragEventNumberAllocator(startingAt: Int64(Int32.max))
+check(wrappingNumbers.assign(to: [MockDragEvent](), read: { $0.number }, write: { $0.number = $1 }) == nil, "empty event sequence rejected")
+let lastNumber = wrappingNumbers.assign(to: mockEvents, read: { $0.number }, write: { $0.number = $1 })!
+let wrappedNumber = wrappingNumbers.assign(to: mockEvents, read: { $0.number }, write: { $0.number = $1 })!
+check(lastNumber.number == Int64(Int32.max) && wrappedNumber.number == 1 && wrappedNumber.isConsistent, "counter wraps to a valid positive number")
+var postedDrag = ShiftFallback(now: 10)
+check(postedDrag.take(now: 13, deadline: 14) == .initial, "drag can post near original AX deadline")
+let dragDeadline = postedDrag.finishPostedDrag(now: 13.5)
+check(dragDeadline == 17.5 && !postedDrag.isPending, "posted drag gets four fresh verification seconds")
+postedDrag.scheduleAfterReveal(now: 14)
+check(postedDrag.take(now: 16, deadline: dragDeadline) == nil, "fresh verification does not rearm a posted drag")
+var revealedDrag = ShiftFallback(now: 10)
+_ = revealedDrag.take(now: 12, deadline: 14)
+revealedDrag.scheduleAfterReveal(now: 12.5)
+check(revealedDrag.take(now: 13.6, deadline: 15.5) == .afterReveal, "existing reveal retry remains available")
+let revealedDeadline = revealedDrag.finishPostedDrag(now: 14)
+check(revealedDeadline == 18 && !revealedDrag.isPending && revealedDrag.take(now: 17, deadline: revealedDeadline) == nil, "posted reveal retry gets verification only")
+
+#if canImport(CoreGraphics)
+// macOS-only check: build real events and exercise the same adapter without
+// posting anything. This proves field readback, not WindowServer delivery.
+let nativeSource = CGEventSource(stateID: .privateState)!
+let nativeEvents = [CGEventType.leftMouseDown, .leftMouseDragged, .leftMouseUp].map {
+    CGEvent(mouseEventSource: nativeSource, mouseType: $0,
+            mouseCursorPosition: CGPoint(x: 100, y: 100), mouseButton: .left)!
+}
+var nativeNumbers = DragEventNumberAllocator(startingAt: 120)
+let nativeAssignment = nativeNumbers.assign(to: nativeEvents,
+    read: { $0.getIntegerValueField(.mouseEventNumber) },
+    write: { $0.setIntegerValueField(.mouseEventNumber, value: $1) })!
+check(nativeAssignment.isConsistent && nativeAssignment.readBackNumbers == [120, 120, 120],
+      "real CGEvent down drag and up retain shared number without posting")
+#endif

@@ -78,6 +78,39 @@ struct ForegroundGate {
     }
 }
 
+// Keep all mouse events in one synthetic drag associated with the same
+// positive event number. Allocate a different number for the next gesture.
+// The read/write adapter is shared by the real CGEvent path and policy tests.
+struct DragEventNumberAssignment {
+    let number: Int64
+    let originalNumbers: [Int64]
+    let readBackNumbers: [Int64]
+
+    var isConsistent: Bool {
+        !readBackNumbers.isEmpty && readBackNumbers.allSatisfy { $0 == number }
+    }
+}
+
+struct DragEventNumberAllocator {
+    private var next: Int64
+
+    init(startingAt: Int64 = 1) {
+        precondition((1...Int64(Int32.max)).contains(startingAt))
+        next = startingAt
+    }
+
+    mutating func assign<Event>(to events: [Event], read: (Event) -> Int64,
+                                write: (Event, Int64) -> Void) -> DragEventNumberAssignment? {
+        guard !events.isEmpty else { return nil }
+        let number = next
+        next = number == Int64(Int32.max) ? 1 : number + 1
+        let originals = events.map(read)
+        for event in events { write(event, number) }
+        return DragEventNumberAssignment(number: number, originalNumbers: originals,
+                                         readBackNumbers: events.map(read))
+    }
+}
+
 // One initial fallback gesture and, only after an unavailable thumbnail and a
 // successful reveal event, one delayed retry. Cancellation is irreversible.
 struct ShiftFallback {
@@ -97,6 +130,13 @@ struct ShiftFallback {
     }
 
     mutating func cancel() { state = .done }
+
+    // A submitted drag gets a fresh observation window, not a new gesture.
+    // In particular, a posted initial attempt must not arm a reveal retry.
+    mutating func finishPostedDrag(now: TimeInterval) -> TimeInterval {
+        cancel()
+        return now + 4
+    }
 
     mutating func take(now: TimeInterval, deadline: TimeInterval) -> Attempt? {
         guard now < deadline else { cancel(); return nil }

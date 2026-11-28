@@ -157,7 +157,16 @@ final class Engine {
             stabilizer.reset()
             return
         }
-        guard stabilizer.ingest(current) else { return }
+        guard stabilizer.ingest(current) else {
+            // A posted drag must not wait indefinitely for identical readings.
+            if let tx = transaction, mode == .preserveWithDrag,
+               tx.fallbackReason == "posted", ProcessInfo.processInfo.systemUptime >= tx.deadline {
+                logOutcome(tx, reading: reading, reason: "unstableAtDeadline")
+                reset()
+                report("Merge stopped — stage not stable after drag")
+            }
+            return
+        }
         if let before = baseline, before.space != current.space {
             reset(); baseline = current; report("Desktop changed — baseline reset"); return
         }
@@ -179,10 +188,17 @@ final class Engine {
                     log.write("Fallback invoking mode=\(mode.rawValue) attempt=\(attempt.rawValue) foregroundPID=\(foregroundPID) group=\(tx.pending.sorted())")
                     let result = mac.gesture(tx.pending, expected: current, foregroundPID: foregroundPID,
                                              drag: mode == .preserveWithDrag,
-                                             afterReveal: attempt == .afterReveal, revealedAt: tx.revealedAt)
+                                             afterReveal: attempt == .afterReveal, revealedAt: tx.revealedAt,
+                                             log: log.write)
+                    let returnedAt = ProcessInfo.processInfo.systemUptime
                     log.write("\(mode.gestureName) fallback group=\(tx.pending.sorted()) result=\(result.rawValue) attempt=\(attempt.rawValue)")
                     tx.fallbackReason = result.rawValue
                     if result == .posted {
+                        if mode == .preserveWithDrag,
+                           let deadline = tx.fallback?.finishPostedDrag(now: returnedAt) {
+                            tx.deadline = deadline
+                            log.write("Drag verification group=\(tx.pending.sorted()) windowSeconds=4 deadlineUptime=\(deadline) retries=0")
+                        }
                         stabilizer.reset()
                     } else if result == .thumbnailUnavailable, attempt == .initial {
                         let reveal = mac.revealStrip(tx.pending, expected: current, foregroundPID: foregroundPID)
