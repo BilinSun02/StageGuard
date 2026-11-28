@@ -4,9 +4,11 @@ import CoreGraphics
 import Foundation
 
 enum Mode: String {
-    case paused, observe, preserve, preserveWithShiftClick
+    case paused, observe, preserve, preserveWithShiftClick, preserveWithDrag
 
-    var preserves: Bool { self == .preserve || self == .preserveWithShiftClick }
+    var usesGesture: Bool { self == .preserveWithShiftClick || self == .preserveWithDrag }
+    var preserves: Bool { self == .preserve || usesGesture }
+    var gestureName: String { self == .preserveWithDrag ? "Drag" : "Shift-click" }
 }
 
 final class Log {
@@ -34,6 +36,7 @@ struct Transaction {
     var deadline: TimeInterval
     let foregroundPID: pid_t?
     var fallback: ShiftFallback?
+    var revealedAt: TimeInterval?
     var attempted = Set<Set<WindowID>>()
 }
 
@@ -59,6 +62,12 @@ final class Engine {
     }
 
     private func reset() { baseline = nil; stabilizer.reset(); transaction = nil }
+
+    private func logOutcome(_ tx: Transaction, reading: Reading, reason: String) {
+        let expected = tx.previous.visible.union(tx.started.visible)
+        let outcome = MergeOutcome(expected: expected, current: reading.snapshot)
+        log.write("Merge outcome reason=\(reason) expected=\(expected.sorted()) missing=\(outcome.missing.sorted()) unexpected=\(outcome.unexpected.sorted()) stillInStrip=\(outcome.stillInStrip.sorted()) blockedGroups=\(outcome.blockedGroups.map { $0.sorted() }) \(reading.diagnostics)")
+    }
 
     // Keep all diagnostic file writes on the same serial queue as the engine.
     // Neither preflight call requests authorization or posts input.
@@ -120,6 +129,11 @@ final class Engine {
             transaction?.fallback?.cancel()
         }
         if let baseline, MergePolicy.stripTemporarilyUnavailable(previous: baseline, current: current) {
+            if let tx = transaction, now >= tx.deadline {
+                logOutcome(tx, reading: reading, reason: "stripUnavailableAtDeadline")
+                reset()
+                report("Merge stopped — strip unavailable")
+            }
             stabilizer.reset()
             return
         }
@@ -134,6 +148,7 @@ final class Engine {
                   current.visible.isSubset(of: anchor.union(tx.previous.visible)) else {
                 transaction = nil; baseline = current
                 log.write("Merge stage changed anchor=\(anchor.sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
+                logOutcome(tx, reading: reading, reason: "stageChanged")
                 report("Merge stopped — stage changed"); return
             }
             let restored = tx.pending.intersection(current.visible)
@@ -141,16 +156,18 @@ final class Engine {
                 // Use the opt-in fallback only on the original, continuously observed stage.
                 if let foregroundPID = tx.foregroundPID,
                    let attempt = tx.fallback?.take(now: now, deadline: tx.deadline) {
-                    let result = mac.shiftClick(tx.pending, expected: current, foregroundPID: foregroundPID,
-                                                afterReveal: attempt == .afterReveal)
-                    log.write("Shift-click fallback group=\(tx.pending.sorted()) result=\(result.rawValue) attempt=\(attempt.rawValue)")
+                    let result = mac.gesture(tx.pending, expected: current, foregroundPID: foregroundPID,
+                                             drag: mode == .preserveWithDrag,
+                                             afterReveal: attempt == .afterReveal, revealedAt: tx.revealedAt)
+                    log.write("\(mode.gestureName) fallback group=\(tx.pending.sorted()) result=\(result.rawValue) attempt=\(attempt.rawValue)")
                     if result == .posted {
                         stabilizer.reset()
                     } else if result == .thumbnailUnavailable, attempt == .initial {
                         let reveal = mac.revealStrip(tx.pending, expected: current, foregroundPID: foregroundPID)
-                        log.write("Shift-click strip reveal group=\(tx.pending.sorted()) result=\(reveal.rawValue)")
+                        log.write("\(mode.gestureName) strip reveal group=\(tx.pending.sorted()) result=\(reveal.rawValue)")
                         if reveal == .posted {
                             let revealedAt = ProcessInfo.processInfo.systemUptime
+                            tx.revealedAt = revealedAt
                             tx.fallback?.scheduleAfterReveal(now: revealedAt)
                             // One bounded extension, including animation/idle/stability checks.
                             tx.deadline = max(tx.deadline, revealedAt + 3)
@@ -162,12 +179,13 @@ final class Engine {
                 }
                 if now >= tx.deadline {
                     transaction = nil; baseline = current
-                    log.write("Merge timeout unverified=\(tx.pending.sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
+                    log.write("Merge timeout unverified=\(tx.pending.subtracting(current.visible).sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
+                    logOutcome(tx, reading: reading, reason: "timeout")
                     report("Merge stopped — windows did not reappear")
                 }
                 return
             }
-            log.write("Merge progress restored=\(restored.sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
+            log.write("Merge progress restored=\(restored.sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) \(reading.diagnostics)")
             if let group = MergePolicy.next(remaining: tx.previous.visible, anchor: anchor,
                                             space: tx.previous.space, current: current),
                !tx.attempted.contains(group), tx.attempted.count < 4 {
@@ -175,21 +193,23 @@ final class Engine {
                 return
             }
             transaction = nil; baseline = current
-            let missing = tx.previous.visible.subtracting(current.visible)
-            report(missing.isEmpty ? "Merge verified — prior windows visible" : "Merge ended — some prior windows not verified")
+            let outcome = MergeOutcome(expected: tx.previous.visible.union(anchor), current: current)
+            let reason = outcome.verified ? "membershipVerified" : tx.attempted.count >= 4 ? "requestLimit" : "noUnattemptedEligibleGroup"
+            logOutcome(tx, reading: reading, reason: reason)
+            report(outcome.verified ? "Merge verified — prior windows on stage (occlusion not checked)" : "Merge ended — some prior windows not verified")
             return
         }
 
         guard let previous = baseline else {
             baseline = current
-            log.write("baseline space=\(current.space) visible=\(current.visible.sorted()) groups=\(current.groups.map { $0.sorted() })")
+            log.write("baseline space=\(current.space) visible=\(current.visible.sorted()) groups=\(current.groups.map { $0.sorted() }) \(reading.diagnostics)")
             report(mode == .observe ? "Observing — no window changes" : "Preserving existing windows")
             return
         }
         guard previous != current else { return }
         baseline = current
         let candidates = MergePolicy.candidates(previous: previous, current: current)
-        log.write("transition space=\(current.space) before=\(previous.visible.sorted()) after=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) candidates=\(candidates.map { $0.sorted() })")
+        log.write("transition space=\(current.space) before=\(previous.visible.sorted()) after=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) candidates=\(candidates.map { $0.sorted() }) \(reading.diagnostics)")
         guard let group = candidates.first else { return }
         if mode == .observe { report("Observed displacement — would merge \(group.sorted())"); return }
         request(group, previous: previous, snapshot: current, now: now)
@@ -197,10 +217,13 @@ final class Engine {
 
     private func request(_ group: Set<WindowID>, previous: Snapshot, snapshot: Snapshot,
                          attempted: Set<Set<WindowID>> = [], now: TimeInterval) {
-        let foregroundPID = mode == .preserveWithShiftClick ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
-        guard mode.preserves, mac.add(group, expected: snapshot) == .success else {
+        let foregroundPID = mode.usesGesture ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        guard mode.preserves else { return }
+        let result = mac.add(group, expected: snapshot)
+        guard result == .success else {
             transaction = nil; baseline = nil; stabilizer.reset()
             cooldownUntil = ProcessInfo.processInfo.systemUptime + 1
+            log.write("AXAddToStage refused group=\(group.sorted()) result=\(result.map { String($0.rawValue) } ?? "staleSnapshot")")
             report("Merge refused or AX action failed — no retry"); return
         }
         transaction = Transaction(previous: previous, pending: group, started: snapshot,
@@ -228,7 +251,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for (value, title, selector) in [(Mode.preserve, "Preserve existing windows", #selector(preserve)),
                                           (.observe, "Observe only (diagnostics)", #selector(observe)),
                                           (.paused, "Pause (native behavior)", #selector(pause)),
-                                          (.preserveWithShiftClick, "Preserve with Shift-click fallback (experimental)", #selector(preserveWithShiftClick))] {
+                                          (.preserveWithShiftClick, "Preserve with Shift-click fallback (experimental)", #selector(preserveWithShiftClick)),
+                                          (.preserveWithDrag, "Preserve with drag fallback (no Shift, experimental)", #selector(preserveWithDrag))] {
             let entry = NSMenuItem(title: title, action: selector, keyEquivalent: "")
             entry.target = self; menu.addItem(entry); choices[value] = entry
         }
@@ -267,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func preserve() { select(.preserve) }
     @objc private func preserveWithShiftClick() { select(.preserveWithShiftClick) }
+    @objc private func preserveWithDrag() { select(.preserveWithDrag) }
     @objc private func observe() { select(.observe) }
     @objc private func pause() { select(.paused) }
     @objc private func requestPermission() {

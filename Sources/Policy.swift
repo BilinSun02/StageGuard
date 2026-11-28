@@ -40,7 +40,7 @@ struct MergePolicy {
     }
 }
 
-// One initial fallback click and, only after an unavailable thumbnail and a
+// One initial fallback gesture and, only after an unavailable thumbnail and a
 // successful reveal event, one delayed retry. Cancellation is irreversible.
 struct ShiftFallback {
     enum Attempt: String { case initial, afterReveal }
@@ -72,6 +72,29 @@ struct ShiftFallback {
         // Let the strip animate and the synthetic mouse-move idle check settle.
         state = .retry(now + 1)
     }
+}
+
+// Stage membership is not pixel visibility. Keep the expected set fixed across
+// partial restoration, and distinguish missing windows from unexpected arrivals.
+struct MergeOutcome {
+    let missing: Set<WindowID>
+    let unexpected: Set<WindowID>
+    let stillInStrip: Set<WindowID>
+    let blockedGroups: Set<Set<WindowID>>
+
+    init(expected: Set<WindowID>, current: Snapshot) {
+        missing = expected.subtracting(current.visible)
+        unexpected = current.visible.subtracting(expected)
+        let absent = expected.subtracting(current.visible)
+        stillInStrip = current.groups.reduce(into: Set<WindowID>()) {
+            $0.formUnion($1.intersection(absent))
+        }
+        blockedGroups = current.groups.filter {
+            !$0.isDisjoint(with: absent) && !$0.isSubset(of: absent)
+        }
+    }
+
+    var verified: Bool { missing.isEmpty && unexpected.isEmpty }
 }
 
 // Require two consecutive identical readings; animations produce transient sets.

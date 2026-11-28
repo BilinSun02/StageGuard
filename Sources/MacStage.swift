@@ -9,9 +9,26 @@ struct StageButton {
     let element: AXUIElement
 }
 
+struct StageWindow {
+    let id: WindowID
+    let pid: pid_t
+    let frame: CGRect
+}
+
 struct Reading {
     let snapshot: Snapshot
     let buttons: [StageButton]
+    // CoreGraphics returns on-screen windows in front-to-back order. This is
+    // metadata, not proof that a window has any unoccluded pixels.
+    let windows: [StageWindow]
+    let foregroundPID: pid_t?
+
+    var diagnostics: String {
+        let ordered = windows.map { w in
+            "\(w.id):pid=\(w.pid):bounds=\(w.frame.origin.x),\(w.frame.origin.y),\(w.frame.width),\(w.frame.height)"
+        }
+        return "foregroundPID=\(foregroundPID.map { String($0) } ?? "unknown") frontToBack=\(ordered)"
+    }
 }
 
 enum StripClickResult: String {
@@ -120,11 +137,11 @@ final class MacStage {
     }
 
     // CGWindowList returns metadata only; no screenshots or window titles used.
-    private func visibleWindows(excluding stripIDs: Set<WindowID>) -> Set<WindowID>? {
+    private func visibleWindows(excluding stripIDs: Set<WindowID>) -> [StageWindow]? {
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
         let regularPIDs = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isHidden }.map(\.processIdentifier))
         let screen = CGDisplayBounds(CGMainDisplayID())
-        var visible = Set<WindowID>()
+        var visible: [StageWindow] = []
         for w in windows {
             guard let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   !stripIDs.contains(id),
@@ -141,7 +158,7 @@ final class MacStage {
             let frame = CGRect(x: x, y: y, width: width, height: height)
             let intersection = screen.intersection(frame)
             guard !intersection.isNull, intersection.width * intersection.height >= width * height * 0.55 else { continue }
-            visible.insert(id)
+            visible.append(StageWindow(id: id, pid: pid, frame: frame))
         }
         return visible
     }
@@ -150,8 +167,9 @@ final class MacStage {
         guard let before = spaces.current(), let buttons = strip(),
               let visible = visibleWindows(excluding: buttons.reduce(into: Set<WindowID>()) { $0.formUnion($1.ids) }),
               spaces.current() == before else { return nil }
-        return Reading(snapshot: Snapshot(space: before, visible: visible,
-                                           groups: Set(buttons.map(\.ids))), buttons: buttons)
+        return Reading(snapshot: Snapshot(space: before, visible: Set(visible.map(\.id)),
+                                           groups: Set(buttons.map(\.ids))), buttons: buttons,
+                       windows: visible, foregroundPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
     }
 
     private func currentButton(_ ids: Set<WindowID>, expected: Snapshot,
@@ -177,6 +195,12 @@ final class MacStage {
             && mouseButtons.allSatisfy { !CGEventSource.buttonState(input, button: $0) }
             && CGEventSource.secondsSinceLastEventType(input, eventType: .mouseMoved) >= 0.6
             && CGEventSource.secondsSinceLastEventType(input, eventType: .keyDown) >= 0.6
+            && CGEventSource.secondsSinceLastEventType(input, eventType: .keyUp) >= 0.6
+            && CGEventSource.secondsSinceLastEventType(input, eventType: .flagsChanged) >= 0.6
+            && CGEventSource.secondsSinceLastEventType(input, eventType: .scrollWheel) >= 0.6
+            && CGEventSource.secondsSinceLastEventType(input, eventType: .leftMouseDown) >= 0.6
+            && CGEventSource.secondsSinceLastEventType(input, eventType: .rightMouseDown) >= 0.6
+            && CGEventSource.secondsSinceLastEventType(input, eventType: .otherMouseDown) >= 0.6
     }
 
     private func stripRevealPoint() -> CGPoint {
@@ -203,8 +227,11 @@ final class MacStage {
         return .posted
     }
 
-    func shiftClick(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t,
-                    afterReveal: Bool = false) -> StripClickResult {
+    // The drag mode never posts a keyboard event or sets Shift. A fresh exact
+    // thumbnail hit is required for both gestures; no coordinate-only fallback.
+    func gesture(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t,
+                 drag: Bool, afterReveal: Bool = false,
+                 revealedAt: TimeInterval? = nil) -> StripClickResult {
         guard CGPreflightPostEventAccess() else { return .permissionRequired }
         guard let button = currentButton(ids, expected: expected, foregroundPID: foregroundPID),
               let root = root() else { return .stageChanged }
@@ -227,13 +254,56 @@ final class MacStage {
 
         guard inputIsIdle() else { return .inputBusy }
         if afterReveal {
-            // Do not click if the pointer left the reveal edge during the wait.
+            // Do not act if the pointer left the edge or keyboard/button/scroll
+            // input occurred during the reveal wait, even if it is idle again.
             let edge = stripRevealPoint()
-            guard let location = CGEvent(source: nil)?.location,
+            guard let revealedAt, let location = CGEvent(source: nil)?.location,
                   abs(location.x - edge.x) <= 2, abs(location.y - edge.y) <= 2 else { return .inputBusy }
+            let elapsed = ProcessInfo.processInfo.systemUptime - revealedAt
+            let input: CGEventSourceStateID = .combinedSessionState
+            let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .scrollWheel,
+                                        .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                                        .otherMouseDown, .otherMouseUp]
+            guard types.allSatisfy({
+                CGEventSource.secondsSinceLastEventType(input, eventType: $0) >= elapsed
+            }) else { return .inputBusy }
         }
         guard spaces.current() == expected.space,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID else { return .stageChanged }
+        if drag {
+            // The app-specific hit test can see an AX element that is covered.
+            // For a drag, also require the actual system-wide hit to be that
+            // exact button. Never begin a drag on an application window.
+            var globalHit: AXUIElement?
+            let system = AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(system, 0.20)
+            guard AXUIElementCopyElementAtPosition(system, Float(target.x), Float(target.y), &globalHit) == .success,
+                  let globalHit, CFEqual(globalHit, button.element) else { return .thumbnailUnavailable }
+            let destination = CGPoint(x: screen.midX, y: screen.midY)
+            guard destination.x - target.x >= 80,
+                  let fresh = read(), fresh.snapshot == expected,
+                  fresh.windows.contains(where: { $0.frame.contains(destination) }),
+                  spaces.current() == expected.space,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID,
+                  inputIsIdle() else { return .stageChanged }
+            // Repeat both hit tests immediately before generating events.
+            var finalHit: AXUIElement?
+            var finalGlobalHit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(root, Float(target.x), Float(target.y), &finalHit) == .success,
+                  let finalHit, CFEqual(finalHit, button.element),
+                  AXUIElementCopyElementAtPosition(system, Float(target.x), Float(target.y), &finalGlobalHit) == .success,
+                  let finalGlobalHit, CFEqual(finalGlobalHit, button.element),
+                  ids == self.ids(button.element), inputIsIdle(),
+                  spaces.current() == expected.space,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID else { return .stageChanged }
+            if afterReveal {
+                // Repeat the pointer check after the additional AX round trips.
+                let edge = stripRevealPoint()
+                guard let location = CGEvent(source: nil)?.location,
+                      abs(location.x - edge.x) <= 2, abs(location.y - edge.y) <= 2 else { return .inputBusy }
+            }
+            return dragThumbnail(from: target, to: destination)
+        }
         // Keep the synthetic Shift flag in its own event source rather than the hardware state table.
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: target, mouseButton: .left),
@@ -251,6 +321,40 @@ final class MacStage {
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
         release.post(tap: .cghidEventTap)
+        return .posted
+    }
+
+    private func dragThumbnail(from start: CGPoint, to end: CGPoint) -> StripClickResult {
+        guard let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
+                                 mouseCursorPosition: start, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
+                               mouseCursorPosition: end, mouseButton: .left) else { return .eventUnavailable }
+        // Allocate the whole sequence before pressing the button. A short
+        // uninterrupted gesture avoids leaving a synthetic button held while
+        // waiting on AX or a later timer tick.
+        var events: [CGEvent] = [down]
+        for i in 1...12 {
+            let f = CGFloat(i) / 12
+            let point = CGPoint(x: start.x + (end.x - start.x) * f,
+                                y: start.y + (end.y - start.y) * f)
+            guard let event = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged,
+                                      mouseCursorPosition: point, mouseButton: .left) else { return .eventUnavailable }
+            events.append(event)
+        }
+        events.append(up)
+        guard inputIsIdle() else { return .inputBusy }
+        for event in events {
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+        }
+        down.post(tap: .cghidEventTap)
+        // Always release even if the short drag sequence is interrupted.
+        defer { up.post(tap: .cghidEventTap) }
+        for event in events.dropFirst().dropLast() {
+            Thread.sleep(forTimeInterval: 0.012)
+            event.post(tap: .cghidEventTap)
+        }
         return .posted
     }
 }
