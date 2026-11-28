@@ -59,6 +59,80 @@ final class SpaceReader {
     }
 }
 
+// All tap lifecycle operations and callbacks execute on the main run loop;
+// the engine queue only passes the immutable tag and receives a final summary.
+private final class DragMouseProbe {
+    let tag = Int64.random(in: 1...Int64.max)
+    private var trace: DragReceiptTrace
+    private var tap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+
+    init(ownPID: pid_t) {
+        trace = DragReceiptTrace(tag: tag, ownPID: Int64(ownPID))
+    }
+
+    func start() -> String {
+        guard CGPreflightListenEventAccess() else { return "listenPermissionRequired" }
+        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap,
+                                          place: .tailAppendEventTap, options: .listenOnly,
+                                          eventsOfInterest: mask, callback: { _, type, event, context in
+            if let context {
+                Unmanaged<DragMouseProbe>.fromOpaque(context).takeUnretainedValue().receive(type, event)
+            }
+            return Unmanaged.passUnretained(event)
+        }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return "tapCreateFailed" }
+        guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else {
+            CFMachPortInvalidate(port)
+            return "runLoopSourceFailed"
+        }
+        tap = port
+        runLoopSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        guard CGEvent.tapIsEnabled(tap: port) else {
+            _ = stop()
+            return "tapEnableFailed"
+        }
+        return "active"
+    }
+
+    private func receive(_ type: CGEventType, _ event: CGEvent) {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            trace.noteDisabled()
+            return
+        }
+        guard type == .leftMouseDown || type == .leftMouseDragged || type == .leftMouseUp else { return }
+        let observedTag = event.getIntegerValueField(.eventSourceUserData)
+        let sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
+        trace.observe(tag: observedTag, sourcePID: sourcePID) {
+            DragReceiptTrace.Sample(type: type.rawValue, timestamp: event.timestamp,
+                                    receivedAt: ProcessInfo.processInfo.systemUptime,
+                                    number: event.getIntegerValueField(.mouseEventNumber),
+                                    x: Double(event.location.x), y: Double(event.location.y),
+                                    flags: event.flags.rawValue,
+                                    clickState: event.getIntegerValueField(.mouseEventClickState),
+                                    sourcePID: sourcePID,
+                                    targetPID: event.getIntegerValueField(.eventTargetUnixProcessID))
+        }
+    }
+
+    func stop() -> String {
+        let enabledAtStop = tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+        }
+        tap = nil
+        runLoopSource = nil
+        return "observer=annotatedSession listenOnly=true enabledAtStop=\(enabledAtStop) " + trace.diagnostics
+    }
+}
+
 final class MacStage {
     private let spaces = SpaceReader()
     private var cachedPID: pid_t?
@@ -288,6 +362,22 @@ final class MacStage {
                   spaces.current() == expected.space,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID,
                   inputIsIdle() else { return .stageChanged }
+            // Install the passive probe before the final hit and idle checks.
+            // It is optional for ordinary drag behavior, but a failed probe
+            // must never be interpreted as evidence that events were lost.
+            let probe = DragMouseProbe(ownPID: ownPID)
+            let probeStatus = DispatchQueue.main.sync { probe.start() }
+            var dragSubmitted = false
+            defer {
+                if probeStatus == "active" {
+                    // Brief bounded drain after mouse-up, never while held.
+                    if dragSubmitted { Thread.sleep(forTimeInterval: 0.25) }
+                    let summary = DispatchQueue.main.sync { probe.stop() }
+                    log("Drag receipt group=\(ids.sorted()) status=active submitted=\(dragSubmitted) " + summary)
+                } else {
+                    log("Drag receipt group=\(ids.sorted()) status=\(probeStatus) submitted=\(dragSubmitted)")
+                }
+            }
             // Repeat both hit tests immediately before generating events.
             var finalHit: AXUIElement?
             var finalGlobalHit: AXUIElement?
@@ -304,7 +394,10 @@ final class MacStage {
                 guard let location = CGEvent(source: nil)?.location,
                       abs(location.x - edge.x) <= 2, abs(location.y - edge.y) <= 2 else { return .inputBusy }
             }
-            return dragThumbnail(ids, from: target, to: destination, log: log)
+            let result = dragThumbnail(ids, from: target, to: destination,
+                                       receiptTag: probeStatus == "active" ? probe.tag : nil, log: log)
+            dragSubmitted = result == .posted
+            return result
         }
         // Keep the synthetic Shift flag in its own event source rather than the hardware state table.
         guard let source = CGEventSource(stateID: .privateState),
@@ -327,7 +420,7 @@ final class MacStage {
     }
 
     private func dragThumbnail(_ ids: Set<WindowID>, from start: CGPoint, to end: CGPoint,
-                               log: (String) -> Void) -> StripClickResult {
+                               receiptTag: Int64?, log: (String) -> Void) -> StripClickResult {
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                                  mouseCursorPosition: start, mouseButton: .left),
@@ -351,6 +444,13 @@ final class MacStage {
             event.flags = []
             event.setIntegerValueField(.mouseEventClickState, value: 1)
         }
+        if let receiptTag {
+            for event in events { event.setIntegerValueField(.eventSourceUserData, value: receiptTag) }
+            guard events.allSatisfy({ $0.getIntegerValueField(.eventSourceUserData) == receiptTag }) else {
+                log("Drag plan group=\(ids.sorted()) result=receiptTagMismatch")
+                return .eventUnavailable
+            }
+        }
         guard let assignment = dragNumbers.assign(to: events,
             read: { $0.getIntegerValueField(.mouseEventNumber) },
             write: { $0.setIntegerValueField(.mouseEventNumber, value: $1) }) else {
@@ -362,7 +462,7 @@ final class MacStage {
             "assignedEventNumber=\(assignment.number) readBackEventNumbers=\(assignment.readBackNumbers) " +
             "clickStates=\(events.map { $0.getIntegerValueField(.mouseEventClickState) }) " +
             "flags=\(events.map { $0.flags.rawValue }) prePostTimestampsNs=\(events.map { $0.timestamp }) " +
-            "plannedDurationMs=144"
+            "receiptTag=\(receiptTag.map { String($0) } ?? "none") plannedDurationMs=144"
         guard assignment.isConsistent else {
             log(plan + " result=eventNumberMismatch")
             return .eventUnavailable

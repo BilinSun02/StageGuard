@@ -90,7 +90,7 @@ final class Engine {
                   "bundlePath=\(quote(bundle.bundleURL.path)) " +
                   "executablePath=\(quote(bundle.executableURL?.path ?? "unknown")) " +
                   "os=\(quote(process.operatingSystemVersionString)) " +
-                  "axTrusted=\(axTrusted) postEvent=\(CGPreflightPostEventAccess())" + prompt)
+                  "axTrusted=\(axTrusted) postEvent=\(CGPreflightPostEventAccess()) listenEvent=\(CGPreflightListenEventAccess())" + prompt)
     }
 
     func setMode(_ value: Mode) {
@@ -311,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.addItem(.separator())
         for (title, selector) in [("Request Accessibility Permission", #selector(requestPermission)),
+                                  ("Request Mouse Diagnostic Permission", #selector(requestMousePermission)),
                                   ("Log Permission Diagnostics", #selector(logPermissions)),
                                   ("Open Diagnostic Log", #selector(openLog)),
                                   ("Reset Baseline", #selector(resetBaseline)),
@@ -352,6 +353,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let result = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
         // The prompt is asynchronous; this return value is not a grant.
         engine.diagnosePermissions(reason: "request", promptResult: result)
+    }
+    @objc private func requestMousePermission() {
+        _ = CGRequestListenEventAccess()
+        engine.diagnosePermissions(reason: "listenRequest")
     }
     @objc private func logPermissions() { engine.diagnosePermissions(reason: "manual") }
     @objc private func resetBaseline() { engine.invalidate() }

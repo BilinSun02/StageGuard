@@ -171,3 +171,35 @@ check(trace.interCallGapsMs.count == 13 && trace.interCallGapsMs.dropLast().allS
       "trace measures intentional inter-event gaps")
 check(abs(trace.interCallGapsMs.last!) < 0.001, "trace captures immediate release after final drag event")
 check(DragSubmissionTrace().interCallGapsMs.isEmpty, "empty submission trace has no gaps")
+
+// Receipt classification is independent of CGEventPost. Unrelated input
+// must never be retained, and missing/disabled/overflow evidence is explicit.
+func receiptSample(_ type: UInt32, timestamp: UInt64 = 100) -> DragReceiptTrace.Sample {
+    .init(type: type, timestamp: timestamp, receivedAt: 1, number: 7,
+          x: 10, y: 20, flags: 0, clickState: 1, sourcePID: 42, targetPID: 99)
+}
+var receipt = DragReceiptTrace(tag: 12345, ownPID: 42)
+check(!receipt.completeSequence, "empty receipt is not a complete drag")
+receipt.observe(tag: 0, sourcePID: 77) { fatalError("unrelated metadata must not be read") }
+receipt.observe(tag: 0, sourcePID: 42) { fatalError("own untagged metadata must not be read") }
+check(receipt.untaggedCount == 2 && receipt.ownUntaggedCount == 1 && receipt.samples.isEmpty,
+      "unmatched events counted without retaining metadata")
+for type in [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [2] {
+    receipt.observe(tag: 12345, sourcePID: 42) { receiptSample(type) }
+}
+check(receipt.completeSequence && receipt.samples.count == 14, "tagged down drag up sequence observed")
+check(receipt.samples.allSatisfy { $0.timestamp == 100 && $0.number == 7 }, "receipt retains actual tagged timestamp and number")
+receipt.noteDisabled()
+check(!receipt.completeSequence && receipt.disabledCount == 1, "disabled tap invalidates complete sequence")
+var partialReceipt = DragReceiptTrace(tag: 5, ownPID: 42)
+partialReceipt.observe(tag: 5, sourcePID: 42) { receiptSample(1) }
+partialReceipt.observe(tag: 5, sourcePID: 42) { receiptSample(2) }
+check(!partialReceipt.completeSequence, "missing drag samples do not count as complete")
+for _ in 0..<70 { partialReceipt.observe(tag: 5, sourcePID: 42) { receiptSample(6) } }
+check(partialReceipt.samples.count == 64 && partialReceipt.overflow == 8 && !partialReceipt.completeSequence,
+      "receipt storage is bounded")
+#if canImport(CoreGraphics)
+for event in nativeEvents { event.setIntegerValueField(.eventSourceUserData, value: 12345) }
+check(nativeEvents.allSatisfy { $0.getIntegerValueField(.eventSourceUserData) == 12345 },
+      "native CGEvent correlation tag round trips without posting")
+#endif

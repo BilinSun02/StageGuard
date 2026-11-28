@@ -144,6 +144,59 @@ struct DragSubmissionTrace {
     }
 }
 
+// Bounded mouse-only receipt evidence. Never retain metadata for untagged
+// input, even if it appears to originate from this process.
+struct DragReceiptTrace {
+    struct Sample {
+        let type: UInt32
+        let timestamp: UInt64
+        let receivedAt: TimeInterval
+        let number: Int64
+        let x: Double
+        let y: Double
+        let flags: UInt64
+        let clickState: Int64
+        let sourcePID: Int64
+        let targetPID: Int64
+    }
+
+    let tag: Int64
+    let ownPID: Int64
+    private(set) var samples: [Sample] = []
+    private(set) var untaggedCount = 0
+    private(set) var ownUntaggedCount = 0
+    private(set) var overflow = 0
+    private(set) var disabledCount = 0
+
+    mutating func noteDisabled() { disabledCount += 1 }
+
+    mutating func observe(tag observedTag: Int64, sourcePID: Int64, sample: () -> Sample) {
+        guard observedTag == tag else {
+            untaggedCount += 1
+            if sourcePID == ownPID { ownUntaggedCount += 1 }
+            return
+        }
+        guard samples.count < 64 else { overflow += 1; return }
+        samples.append(sample())
+    }
+
+    var completeSequence: Bool {
+        disabledCount == 0 && overflow == 0 &&
+        samples.map(\.type) == [1] + Array(repeating: UInt32(6), count: 12) + [2]
+    }
+
+    var diagnostics: String {
+        let gaps = zip(samples, samples.dropFirst()).map { ($1.receivedAt - $0.receivedAt) * 1000 }
+        return "tag=\(tag) taggedCount=\(samples.count) untaggedCount=\(untaggedCount) " +
+            "ownUntaggedCount=\(ownUntaggedCount) overflow=\(overflow) disabledCount=\(disabledCount) " +
+            "completeSequence=\(completeSequence) receivedTypes=\(samples.map(\.type)) " +
+            "receivedTimestampsNs=\(samples.map(\.timestamp)) receivedGapsMs=\(gaps) " +
+            "receivedNumbers=\(samples.map(\.number)) receivedX=\(samples.map(\.x)) receivedY=\(samples.map(\.y)) " +
+            "receivedFlags=\(samples.map(\.flags)) receivedClickStates=\(samples.map(\.clickState)) " +
+            "receivedSourcePIDs=\(samples.map(\.sourcePID)) receivedTargetPIDs=\(samples.map(\.targetPID))"
+    }
+}
+
 // One initial fallback gesture and, only after an unavailable thumbnail and a
 // successful reveal event, one delayed retry. Cancellation is irreversible.
 struct ShiftFallback {
