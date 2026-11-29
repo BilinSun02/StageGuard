@@ -168,6 +168,31 @@ check(axAlready.status == .waiting, "already foreground still needs fresh readin
 axAlready.observe(now: 10.1, safe: true, snapshotMatches: true, readingPID: 1392, livePID: 1392)
 check(axAlready.status == .ready(1392), "already foreground becomes ready after two samples")
 
+
+check(DiagnosticDragTiming.standard.delay == 2 && DiagnosticDragTiming.standard.deadline == 8,
+      "ordinary diagnostic delay and deadline remain unchanged")
+let interruptionTiming = DiagnosticDragTiming.interruptionTest
+check(interruptionTiming.delay == 8 && interruptionTiming.deadline == 14,
+      "explicit interruption test extends only its pending interval")
+var longPending = ShiftFallback(now: 100, initialDelay: interruptionTiming.delay)
+check(longPending.take(now: 102, deadline: 114) == nil &&
+      longPending.take(now: 107.999, deadline: 114) == nil,
+      "long diagnostic cannot invoke at normal two-second deadline or before eight seconds")
+check(longPending.take(now: 108, deadline: 114) == .initial &&
+      longPending.take(now: 109, deadline: 114) == nil,
+      "long diagnostic can consume exactly one initial attempt")
+var interruptedPending = ShiftFallback(now: 100, initialDelay: interruptionTiming.delay)
+interruptedPending.cancel()
+check(interruptedPending.take(now: 108, deadline: 114) == nil &&
+      !interruptedPending.isPending, "cancelled long pending attempt never becomes eligible")
+var latePending = ShiftFallback(now: 100, initialDelay: interruptionTiming.delay)
+check(latePending.take(now: 114, deadline: 114) == nil &&
+      !latePending.isPending, "long diagnostic expires at fixed deadline")
+var ordinaryFallbackTiming = ShiftFallback(now: 100)
+check(ordinaryFallbackTiming.take(now: 101.999, deadline: 104) == nil &&
+      ordinaryFallbackTiming.take(now: 102, deadline: 104) == .initial,
+      "default AX fallback delay remains two seconds")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])

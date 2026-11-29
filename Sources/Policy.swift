@@ -548,6 +548,14 @@ struct DragReceiptTrace {
 
 // One initial fallback gesture and, only after an unavailable thumbnail and a
 // successful reveal event, one delayed retry. Cancellation is irreversible.
+// A separate opt-in test interval; ordinary AX fallback timing is unchanged.
+enum DiagnosticDragTiming {
+    case standard, interruptionTest
+
+    var delay: TimeInterval { self == .standard ? 2 : 8 }
+    var deadline: TimeInterval { self == .standard ? 8 : 14 }
+}
+
 struct ShiftFallback {
     enum Attempt: String { case initial, afterReveal }
     private enum State {
@@ -555,7 +563,9 @@ struct ShiftFallback {
     }
     private var state: State
 
-    init(now: TimeInterval) { state = .initial(now + 2) }
+    init(now: TimeInterval, initialDelay: TimeInterval = 2) {
+        state = .initial(now + initialDelay)
+    }
 
     var isPending: Bool {
         switch state {

@@ -110,9 +110,23 @@ private final class DragMouseProbe {
     private var trace: DragReceiptTrace
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private let recordFirstVeto: Bool
+    private var firstVetoUptime: TimeInterval?
+    private var firstVetoKind: String?
 
-    init(ownPID: pid_t) {
+    init(ownPID: pid_t, recordFirstVeto: Bool = false) {
+        self.recordFirstVeto = recordFirstVeto
         trace = DragReceiptTrace(tag: tag, ownPID: Int64(ownPID))
+    }
+
+    // Main run loop only. In the explicit interruption test retain only
+    // the first veto category and callback uptime, never keycodes or payloads.
+    private func interrupt(kind: String) {
+        veto.interrupt()
+        if recordFirstVeto && firstVetoUptime == nil {
+            firstVetoUptime = ProcessInfo.processInfo.systemUptime
+            firstVetoKind = kind
+        }
     }
 
     func start() -> String {
@@ -149,14 +163,16 @@ private final class DragMouseProbe {
 
     private func receive(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            veto.interrupt()
+            interrupt(kind: "tapDisabled")
             trace.noteDisabled()
             return
         }
         let sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
         if type == .leftMouseDown || type == .leftMouseDragged || type == .leftMouseUp {
             let observedTag = event.getIntegerValueField(.eventSourceUserData)
-            if observedTag != tag || sourcePID != Int64(ProcessInfo.processInfo.processIdentifier) { veto.interrupt() }
+            if observedTag != tag || sourcePID != Int64(ProcessInfo.processInfo.processIdentifier) {
+                interrupt(kind: "mouse")
+            }
             trace.observe(tag: observedTag, sourcePID: sourcePID) {
                 DragReceiptTrace.Sample(type: type.rawValue, timestamp: event.timestamp,
                                         receivedAt: ProcessInfo.processInfo.systemUptime,
@@ -168,7 +184,13 @@ private final class DragMouseProbe {
                                         targetPID: event.getIntegerValueField(.eventTargetUnixProcessID))
             }
         } else {
-            veto.interrupt()
+            let kind: String
+            switch type {
+            case .keyDown, .keyUp, .flagsChanged: kind = "keyboard"
+            case .scrollWheel: kind = "scroll"
+            default: kind = "pointerOrTablet"
+            }
+            interrupt(kind: kind)
             trace.noteUnmatchedInput(sourcePID: sourcePID)
         }
     }
@@ -178,7 +200,8 @@ private final class DragMouseProbe {
         let enabled = tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
         return "observerEnabled=\(enabled) untaggedCount=\(trace.untaggedCount) " +
             "taggedCount=\(trace.samples.count) disabledCount=\(trace.disabledCount) " +
-            "overflow=\(trace.overflow) vetoClean=\(veto.isClean)"
+            "overflow=\(trace.overflow) vetoClean=\(veto.isClean)" +
+            (recordFirstVeto ? " firstVetoKind=\(firstVetoKind ?? "none") firstVetoUptime=\(String(describing: firstVetoUptime))" : "")
     }
 
     func isQuietForAX() -> Bool {
@@ -220,12 +243,12 @@ final class MacStage {
     private var axObserver: DragMouseProbe?
     private var axInputSince: TimeInterval?
 
-    func beginAXObservation(continuingSince: TimeInterval? = nil) -> String {
+    func beginAXObservation(continuingSince: TimeInterval? = nil, recordFirstVeto: Bool = false) -> String {
         let since = axInputSince ?? continuingSince ?? ProcessInfo.processInfo.systemUptime
         if axObserver != nil && !axObservationSafe() { return "interrupted" }
         endAXObservation()
         guard canContinue(), noInputSince(since) else { return "cancelledOrInputChanged" }
-        let probe = DragMouseProbe(ownPID: ownPID)
+        let probe = DragMouseProbe(ownPID: ownPID, recordFirstVeto: recordFirstVeto)
         let status = DispatchQueue.main.sync { probe.start() }
         guard status == "active" else { return status }
         axObserver = probe
@@ -252,7 +275,8 @@ final class MacStage {
     func quietObservationDiagnostics() -> String {
         guard let observer = axObserver, let since = axInputSince else { return "observerUnavailable=true" }
         return DispatchQueue.main.sync { observer.quietActivityDiagnostics() } +
-            " eventAgeClean=\(noInputSince(since)) cancellationClean=\(canContinue())"
+            " eventAgeClean=\(noInputSince(since)) cancellationClean=\(canContinue())" +
+            " inputBoundaryUptime=\(since)"
     }
 
     func axObservationSafe() -> Bool {
