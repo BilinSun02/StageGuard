@@ -4,14 +4,14 @@ import CoreGraphics
 import Foundation
 
 enum Mode: String {
-    case paused, observe, preserve, preserveWithShiftClick, preserveWithDrag, dragDiagnostic, dragInterruptionTest
+    case paused, observe, preserve, preserveWithShiftClick, preserveWithDrag, dragDiagnostic, dragInterruptionTest, dragWitnessOnly
 
     var usesGesture: Bool {
         self == .preserveWithShiftClick || self == .preserveWithDrag || isDragDiagnostic
     }
     var usesDrag: Bool { self == .preserveWithDrag || isDragDiagnostic }
-    var isDragDiagnostic: Bool { self == .dragDiagnostic || self == .dragInterruptionTest }
-    var diagnosticTiming: DiagnosticDragTiming { self == .dragInterruptionTest ? .interruptionTest : .standard }
+    var isDragDiagnostic: Bool { self == .dragDiagnostic || self == .dragInterruptionTest || self == .dragWitnessOnly }
+    var diagnosticTiming: DiagnosticDragTiming { (self == .dragInterruptionTest || self == .dragWitnessOnly) ? .interruptionTest : .standard }
     var recoveryStrategy: RecoveryStrategy { isDragDiagnostic ? .dragDiagnostic : .accessibilityFirst }
     var preserves: Bool { self == .preserve || usesGesture }
     var gestureName: String { usesDrag ? "Drag" : "Shift-click" }
@@ -179,7 +179,7 @@ final class Engine {
             if current != tx.started || !observerSafe ||
                 observedAt >= tx.deadline {
                 let timing = tx.interruptionArmedAt.map {
-                    " mode=dragInterruptionTest armedUptime=\($0) dueUptime=\($0 + mode.diagnosticTiming.delay) checkedUptime=\(observedAt) elapsedSeconds=\(observedAt - $0)"
+                    " mode=\(mode.rawValue) armedUptime=\($0) dueUptime=\($0 + mode.diagnosticTiming.delay) checkedUptime=\(observedAt) elapsedSeconds=\(observedAt - $0)"
                 } ?? ""
                 log.write("Drag diagnostic pending veto group=\(tx.pending.sorted()) noInputPosted=true " +
                           "snapshotChanged=\(current != tx.started)\(timing) \(mac.quietObservationDiagnostics())")
@@ -235,7 +235,7 @@ final class Engine {
                     }
                 }
             }
-            if mode.usesDrag, current == tx.started, tx.fallback?.isPending == true,
+            if mode.usesDrag, mode != .dragWitnessOnly, current == tx.started, tx.fallback?.isPending == true,
                tx.dragRestoration == nil,
                let pinnedPID = tx.foreground?.pinnedPID, pinnedPID == observedPID {
                 tx.dragRestoration = mac.captureDragRestoration(group: tx.pending,
@@ -323,6 +323,22 @@ final class Engine {
                 if let foregroundPID = tx.foreground?.pinnedPID,
                    let attempt = tx.fallback?.take(now: ProcessInfo.processInfo.systemUptime, deadline: tx.deadline) {
                     let label = mode.isDragDiagnostic ? "Drag diagnostic" : "Fallback"
+                    if mode == .dragWitnessOnly {
+                        // Measurement control only: never invoke a gesture,
+                        // capture a restoration context, or perform AX writes.
+                        let observerSafe = mac.axObservationSafe()
+                        let checked = ProcessInfo.processInfo.systemUptime
+                        log.write("Input witness terminal group=\(tx.pending.sorted()) " +
+                                  "armedUptime=\(String(describing: tx.interruptionArmedAt)) checkedUptime=\(checked) " +
+                                  "pendingObserverSafe=\(observerSafe) noInputPosted=true " +
+                                  mac.quietObservationDiagnostics())
+                        logOutcome(tx, reading: reading, reason: "inputWitnessReadOnly")
+                        reset()
+                        baseline = current
+                        baselineReading = reading
+                        report("Input witness ended — no recovery gesture posted")
+                        return
+                    }
                     if mode.usesDrag && tx.dragRestoration == nil {
                         tx.fallback?.cancel()
                         tx.fallbackReason = "restorationContextUnavailable"
@@ -578,10 +594,11 @@ final class Engine {
             log.write("Drag diagnostic refused reason=unrelatedForegroundOrNoDestinationOwners noInputPosted=true")
             return
         }
-        let extended = mode == .dragInterruptionTest
+        let extended = mode == .dragInterruptionTest || mode == .dragWitnessOnly
         let observerStatus = mac.beginAXObservation(recordFirstVeto: extended)
         guard observerStatus == "active", mac.axObservationSafe() else {
-            log.write("Drag diagnostic refused reason=pendingObserverUnavailableOrInterrupted observer=\(observerStatus) noInputPosted=true")
+            log.write("Drag diagnostic refused reason=pendingObserverUnavailableOrInterrupted observer=\(observerStatus) noInputPosted=true" +
+                      (extended ? " " + mac.quietObservationDiagnostics() : ""))
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
@@ -595,7 +612,7 @@ final class Engine {
                                   interruptionArmedAt: extended ? now : nil, nextPendingLogAt: now + 1)
         log.write("Drag diagnostic setup strategy=dragOnly axAddToStage=skipped " +
                   "reason=\(reason) initialPID=\(String(describing: initialPID)) " +
-                  "owners=\(owners.sorted()) group=\(group.sorted()) delaySeconds=\(Int(timing.delay)) deadlineSeconds=\(Int(timing.deadline)) pendingObserver=active")
+                  "owners=\(owners.sorted()) group=\(group.sorted()) delaySeconds=\(Int(timing.delay)) deadlineSeconds=\(Int(timing.deadline)) pendingObserver=active mode=\(mode.rawValue)")
         if extended {
             log.write("Interruption test armed group=\(group.sorted()) armedUptime=\(now) " +
                       "dueUptime=\(now + timing.delay) deadlineUptime=\(now + timing.deadline) " +
@@ -715,7 +732,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                           (.preserveWithShiftClick, "Preserve with Shift-click fallback (experimental)", #selector(preserveWithShiftClick)),
                                           (.preserveWithDrag, "Preserve with drag fallback (no Shift, experimental)", #selector(preserveWithDrag)),
                                           (.dragDiagnostic, "Drag diagnostic only (no AXAddToStage, one attempt)", #selector(dragDiagnostic)),
-                                          (.dragInterruptionTest, "Drag interruption test (8-second wait, experimental)", #selector(dragInterruptionTest))] {
+                                          (.dragInterruptionTest, "Drag interruption test (8-second wait, experimental)", #selector(dragInterruptionTest)),
+                                          (.dragWitnessOnly, "Input witness test (8-second wait, no recovery)", #selector(dragWitnessOnly))] {
             let entry = NSMenuItem(title: title, action: selector, keyEquivalent: "")
             entry.target = self; menu.addItem(entry); choices[value] = entry
         }
@@ -758,6 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func preserveWithDrag() { select(.preserveWithDrag) }
     @objc private func dragDiagnostic() { select(.dragDiagnostic) }
     @objc private func dragInterruptionTest() { select(.dragInterruptionTest) }
+    @objc private func dragWitnessOnly() { select(.dragWitnessOnly) }
     @objc private func observe() { select(.observe) }
     @objc private func pause() { select(.paused) }
     @objc private func requestPermission() {

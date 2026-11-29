@@ -113,6 +113,43 @@ private final class DragMouseProbe {
     private let recordFirstVeto: Bool
     private var firstVetoUptime: TimeInterval?
     private var firstVetoKind: String?
+    private var requestedMask: CGEventMask = 0
+
+    // Diagnostic only: CGEventTapCreate can strip disallowed bits.
+    // Identify our own registration only if the list is unambiguous.
+    private func registrationDiagnostics() -> String {
+        let requested = "requestedMask=0x\(String(requestedMask, radix: 16))"
+        var count: UInt32 = 0
+        let first = CGGetEventTapList(0, nil, &count)
+        guard first == .success, count > 0, count <= 4096 else {
+            return "\(requested) tapListStatus=\(first.rawValue) tapListCount=\(count) effectiveMask=unknown"
+        }
+        var rows = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(count))
+        let capacity = count
+        let second = rows.withUnsafeMutableBufferPointer {
+            CGGetEventTapList(capacity, $0.baseAddress, &count)
+        }
+        guard second == .success, count <= capacity else {
+            return "\(requested) tapListStatus=\(second.rawValue) effectiveMask=unknown"
+        }
+        let own = rows.prefix(Int(count)).filter {
+            $0.tappingProcess == ProcessInfo.processInfo.processIdentifier &&
+            $0.tapPoint == .cgAnnotatedSessionEventTap &&
+            $0.options == .listenOnly && $0.processBeingTapped == 0
+        }
+        let registered = own.map {
+            "id=\($0.eventTapID):mask=0x\(String($0.eventsOfInterest, radix: 16)):enabled=\($0.enabled)"
+        }
+        let keyMask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) {
+            $0 | (CGEventMask(1) << $1.rawValue)
+        }
+        guard own.count == 1, let row = own.first else {
+            return "\(requested) ownMatchingTaps=\(own.count) effectiveMask=unknown registrations=\(registered)"
+        }
+        return "\(requested) ownMatchingTaps=1 effectiveMask=0x\(String(row.eventsOfInterest, radix: 16)) " +
+            "missingMask=0x\(String(requestedMask & ~row.eventsOfInterest, radix: 16)) " +
+            "keyboardMaskComplete=\((row.eventsOfInterest & keyMask) == keyMask) registrations=\(registered)"
+    }
 
     init(ownPID: pid_t, recordFirstVeto: Bool = false) {
         self.recordFirstVeto = recordFirstVeto
@@ -138,6 +175,7 @@ private final class DragMouseProbe {
             .tabletPointer, .tabletProximity, .keyDown, .keyUp, .flagsChanged, .scrollWheel
         ]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        requestedMask = mask
         guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap,
                                           place: .tailAppendEventTap, options: .listenOnly,
                                           eventsOfInterest: mask, callback: { _, type, event, context in
@@ -201,7 +239,8 @@ private final class DragMouseProbe {
         return "observerEnabled=\(enabled) untaggedCount=\(trace.untaggedCount) " +
             "taggedCount=\(trace.samples.count) disabledCount=\(trace.disabledCount) " +
             "overflow=\(trace.overflow) vetoClean=\(veto.isClean)" +
-            (recordFirstVeto ? " firstVetoKind=\(firstVetoKind ?? "none") firstVetoUptime=\(String(describing: firstVetoUptime))" : "")
+            (recordFirstVeto ? " firstVetoKind=\(firstVetoKind ?? "none") firstVetoUptime=\(String(describing: firstVetoUptime)) " +
+                registrationDiagnostics() : "")
     }
 
     func isQuietForAX() -> Bool {
@@ -242,6 +281,28 @@ final class MacStage {
     var canContinue: () -> Bool = { false }
     private var axObserver: DragMouseProbe?
     private var axInputSince: TimeInterval?
+    private var detailedInputDiagnostics = false
+
+    // Independent state-table counters and ages, not event-tap callbacks.
+    // Only report keyboard/scroll categories; never query a specific key.
+    private func inputStateDiagnostics() -> String {
+        let before = ProcessInfo.processInfo.systemUptime
+        let types: [(String, CGEventType)] = [
+            ("down", .keyDown), ("up", .keyUp), ("flags", .flagsChanged), ("scroll", .scrollWheel)
+        ]
+        let states: [(String, CGEventSourceStateID)] = [
+            ("session", .combinedSessionState), ("hid", .hidSystemState)
+        ]
+        let values = states.map { name, state in
+            let readings = types.map { label, type in
+                let counter = CGEventSource.counterForEventType(state, eventType: type)
+                let age = CGEventSource.secondsSinceLastEventType(state, eventType: type)
+                return "\(label):count=\(counter):age=\(age)"
+            }
+            return "\(name)State=[\(readings.joined(separator: ","))]"
+        }.joined(separator: " ")
+        return "stateSampleStartUptime=\(before) stateSampleEndUptime=\(ProcessInfo.processInfo.systemUptime) " + values
+    }
 
     func beginAXObservation(continuingSince: TimeInterval? = nil, recordFirstVeto: Bool = false) -> String {
         let since = axInputSince ?? continuingSince ?? ProcessInfo.processInfo.systemUptime
@@ -253,6 +314,7 @@ final class MacStage {
         guard status == "active" else { return status }
         axObserver = probe
         axInputSince = since
+        detailedInputDiagnostics = recordFirstVeto
         return status
     }
 
@@ -270,13 +332,15 @@ final class MacStage {
         }
         axObserver = nil
         axInputSince = nil
+        detailedInputDiagnostics = false
     }
 
     func quietObservationDiagnostics() -> String {
         guard let observer = axObserver, let since = axInputSince else { return "observerUnavailable=true" }
         return DispatchQueue.main.sync { observer.quietActivityDiagnostics() } +
             " eventAgeClean=\(noInputSince(since)) cancellationClean=\(canContinue())" +
-            " inputBoundaryUptime=\(since)"
+            " inputBoundaryUptime=\(since)" +
+            (detailedInputDiagnostics ? " " + inputStateDiagnostics() : "")
     }
 
     func axObservationSafe() -> Bool {
