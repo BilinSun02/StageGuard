@@ -41,6 +41,97 @@ struct Snapshot: Equatable {
     let groups: Set<Set<WindowID>>
 }
 
+// Independent WindowServer space/order observations. These are not Stage Manager
+// stage identifiers: shared desktop-Space membership never proves shared stage.
+enum WindowSpaceMembership: Equatable {
+    case spaces(Set<UInt64>)
+    case empty
+    case unavailable(String)
+
+    var diagnostic: String {
+        switch self {
+        case .spaces(let values): return "spaces:\(values.sorted())"
+        case .empty: return "emptyAmbiguous"
+        case .unavailable(let reason): return "unavailable:\(reason)"
+        }
+    }
+}
+
+enum WindowOrderMembership: Equatable {
+    case orderedIn
+    case orderedOut
+    case unavailable(String)
+
+    var diagnostic: String {
+        switch self {
+        case .orderedIn: return "orderedIn"
+        case .orderedOut: return "orderedOut"
+        case .unavailable(let reason): return "unavailable:\(reason)"
+        }
+    }
+}
+
+struct WindowServerWindowEvidence: Equatable {
+    let spaces: WindowSpaceMembership
+    let order: WindowOrderMembership
+    let spacesSymbol: String
+    let orderSymbol: String
+}
+
+enum WindowSpaceComparison: String {
+    case unchanged = "spaceSetUnchanged"
+    case changed = "spaceSetChanged"
+    case emptyAmbiguous
+    case unavailable
+}
+
+enum WindowSpaceRelation: String {
+    case overlap
+    case disjoint
+    case emptyAmbiguous
+    case unavailable
+}
+
+enum StageEvidencePolicy {
+    static let maximumWindowIDs = 16
+    static let stageGroupContinuity = "unproven"
+
+    static func allTrackedIDs(_ snapshot: Snapshot, additional: Set<WindowID> = []) -> [WindowID] {
+        let strip = snapshot.groups.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
+        return snapshot.visible.union(strip).union(additional).sorted()
+    }
+
+    static func allTrackedIDs(previous: Snapshot, current: Snapshot) -> [WindowID] {
+        Array(Set(allTrackedIDs(previous)).union(allTrackedIDs(current)).sorted())
+    }
+
+    static func trackedIDs(_ snapshot: Snapshot, additional: Set<WindowID> = []) -> [WindowID] {
+        Array(allTrackedIDs(snapshot, additional: additional).prefix(maximumWindowIDs))
+    }
+
+    static func trackedIDs(previous: Snapshot, current: Snapshot) -> [WindowID] {
+        Array(allTrackedIDs(previous: previous, current: current).prefix(maximumWindowIDs))
+    }
+
+    static func compare(_ before: WindowSpaceMembership?, _ after: WindowSpaceMembership?) -> WindowSpaceComparison {
+        guard let before, let after else { return .unavailable }
+        switch (before, after) {
+        case let (.spaces(a), .spaces(b)): return a == b ? .unchanged : .changed
+        case (.unavailable, _), (_, .unavailable): return .unavailable
+        case (.empty, _), (_, .empty): return .emptyAmbiguous
+        }
+    }
+
+    static func relation(_ lhs: WindowSpaceMembership?, _ rhs: WindowSpaceMembership?) -> WindowSpaceRelation {
+        guard let lhs, let rhs else { return .unavailable }
+        switch (lhs, rhs) {
+        case let (.spaces(a), .spaces(b)): return a.isDisjoint(with: b) ? .disjoint : .overlap
+        case (.unavailable, _), (_, .unavailable): return .unavailable
+        case (.empty, _), (_, .empty): return .emptyAmbiguous
+        }
+    }
+}
+
 
 struct WindowFrame: Equatable {
     let x: Double

@@ -557,6 +557,41 @@ check(EmptyStripTransitionHold.ownerMap(visible: [1281], windows: [(1281,0)]) ==
 check(EmptyStripTransitionHold.ownerMap(visible: [1281], windows: [(1281,7007),(161,1505)]) == nil,
       "unexpected CG row refuses")
 
+
+// Read-only Stage evidence never equates desktop Space membership with a stage.
+let evidenceSource = s([161,940], [[221],[576]])
+let evidenceDestination = s([1357], [[161,940],[221],[576]])
+check(StageEvidencePolicy.trackedIDs(evidenceSource) == [161,221,576,940],
+      "Stage evidence tracks visible and sidelined window IDs")
+check(StageEvidencePolicy.trackedIDs(previous: evidenceSource, current: evidenceDestination) ==
+      [161,221,576,940,1357],
+      "Stage evidence compares the union of before and after IDs")
+let evidenceLarge = s(Set((1...24).map(UInt32.init)))
+check(StageEvidencePolicy.allTrackedIDs(evidenceLarge).count == 24,
+      "Stage evidence retains full requested inventory before sampling cap")
+check(StageEvidencePolicy.trackedIDs(evidenceLarge).count == StageEvidencePolicy.maximumWindowIDs &&
+      StageEvidencePolicy.trackedIDs(evidenceLarge) == Array(1...16).map(UInt32.init),
+      "Stage evidence window inventory is deterministically bounded")
+let desktopOne = WindowSpaceMembership.spaces([1])
+let desktopOneAgain = WindowSpaceMembership.spaces([1])
+let desktopTwo = WindowSpaceMembership.spaces([2])
+check(StageEvidencePolicy.compare(desktopOne, desktopOneAgain) == .unchanged,
+      "identical desktop Space sets are recognized as unchanged")
+check(StageEvidencePolicy.compare(desktopOne, desktopTwo) == .changed,
+      "different desktop Space sets are recognized as changed")
+check(StageEvidencePolicy.compare(.empty, desktopOne) == .emptyAmbiguous,
+      "empty private Space results remain ambiguous")
+check(StageEvidencePolicy.compare(.unavailable("symbolUnavailable"), desktopOne) == .unavailable,
+      "unavailable private Space results remain unknown")
+check(StageEvidencePolicy.relation(desktopOne, WindowSpaceMembership.spaces([1,2])) == .overlap,
+      "overlapping desktop Space sets are reported as overlap")
+check(StageEvidencePolicy.relation(desktopOne, desktopTwo) == .disjoint,
+      "disjoint desktop Space sets are reported as disjoint")
+check(StageEvidencePolicy.relation(.empty, desktopOne) == .emptyAmbiguous,
+      "empty Space results cannot establish a pairwise relationship")
+check(StageEvidencePolicy.stageGroupContinuity == "unproven",
+      "desktop Space co-membership never establishes Stage Manager group continuity")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])

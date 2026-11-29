@@ -1,8 +1,19 @@
 import AppKit
 import ApplicationServices
+import CoreFoundation
 import Carbon.HIToolbox
 import CoreGraphics
 import Darwin
+
+struct StageContinuityEvidenceSample {
+    let activeSpaceBefore: UInt64?
+    let activeSpaceAfter: UInt64?
+    let windows: [WindowID: WindowServerWindowEvidence]
+    let started: TimeInterval
+    let ended: TimeInterval
+    let bracketMatches: Bool
+    let truncated: Bool
+}
 
 struct StageButton {
     let ids: Set<WindowID>
@@ -140,27 +151,114 @@ enum StripClickResult: String {
     case posted, stageChanged, inputBusy, thumbnailUnavailable, eventUnavailable, permissionRequired, cancelled
 }
 
-// Read-only private API. We never change a Space, window level, or system setting.
+// Read-only private API. No Space, window, order or system state is changed.
 final class SpaceReader {
     typealias Connection = @convention(c) () -> Int32
     typealias ActiveSpace = @convention(c) (Int32) -> UInt64
+    typealias CopySpacesForWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    typealias WindowIsOrderedIn = @convention(c) (Int32, UInt32, UnsafeMutablePointer<UInt8>) -> Int32
+
     private let handle: UnsafeMutableRawPointer?
     private let connection: Connection?
     private let active: ActiveSpace?
+    private let copySpacesForWindows: CopySpacesForWindows?
+    private let windowIsOrderedIn: WindowIsOrderedIn?
+    private let copySpacesSymbol: String
+    private let orderedInSymbol: String
 
     init() {
         let h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL)
         handle = h
-        if let h = h, let c = dlsym(h, "SLSMainConnectionID") ?? dlsym(h, "CGSMainConnectionID"),
-           let a = dlsym(h, "SLSGetActiveSpace") {
+        if let h = h, let c = dlsym(h, "SLSMainConnectionID") ?? dlsym(h, "CGSMainConnectionID") {
             connection = unsafeBitCast(c, to: Connection.self)
-            active = unsafeBitCast(a, to: ActiveSpace.self)
-        } else { connection = nil; active = nil }
+            if let a = dlsym(h, "SLSGetActiveSpace") {
+                active = unsafeBitCast(a, to: ActiveSpace.self)
+            } else { active = nil }
+            if let s = dlsym(h, "SLSCopySpacesForWindows") ?? dlsym(RTLD_DEFAULT, "SLSCopySpacesForWindows") {
+                copySpacesForWindows = unsafeBitCast(s, to: CopySpacesForWindows.self)
+                copySpacesSymbol = "SLSCopySpacesForWindows"
+            } else if let s = dlsym(h, "CGSCopySpacesForWindows") ?? dlsym(RTLD_DEFAULT, "CGSCopySpacesForWindows") {
+                copySpacesForWindows = unsafeBitCast(s, to: CopySpacesForWindows.self)
+                copySpacesSymbol = "CGSCopySpacesForWindows"
+            } else {
+                copySpacesForWindows = nil
+                copySpacesSymbol = "unavailable"
+            }
+            if let o = dlsym(h, "SLSWindowIsOrderedIn") ?? dlsym(RTLD_DEFAULT, "SLSWindowIsOrderedIn") {
+                windowIsOrderedIn = unsafeBitCast(o, to: WindowIsOrderedIn.self)
+                orderedInSymbol = "SLSWindowIsOrderedIn"
+            } else if let o = dlsym(h, "CGSWindowIsOrderedIn") ?? dlsym(RTLD_DEFAULT, "CGSWindowIsOrderedIn") {
+                windowIsOrderedIn = unsafeBitCast(o, to: WindowIsOrderedIn.self)
+                orderedInSymbol = "CGSWindowIsOrderedIn"
+            } else {
+                windowIsOrderedIn = nil
+                orderedInSymbol = "unavailable"
+            }
+        } else {
+            connection = nil
+            active = nil
+            copySpacesForWindows = nil
+            windowIsOrderedIn = nil
+            copySpacesSymbol = "unavailable"
+            orderedInSymbol = "unavailable"
+        }
     }
+
     deinit { if let h = handle { dlclose(h) } }
+
     func current() -> UInt64? {
         guard let c = connection, let a = active else { return nil }
         let id = a(c()); return id == 0 ? nil : id
+    }
+
+    // The returned Space IDs are desktop Spaces, not Stage Manager stage IDs.
+    // Empty and failed results remain distinct and are never interpreted as absence.
+    func windowEvidence(_ id: WindowID) -> WindowServerWindowEvidence {
+        guard let connection else {
+            return WindowServerWindowEvidence(spaces: .unavailable("connectionSymbolUnavailable"),
+                order: .unavailable("connectionSymbolUnavailable"),
+                spacesSymbol: copySpacesSymbol, orderSymbol: orderedInSymbol)
+        }
+        let cid = connection()
+        guard cid != 0 else {
+            return WindowServerWindowEvidence(spaces: .unavailable("zeroConnection"),
+                order: .unavailable("zeroConnection"),
+                spacesSymbol: copySpacesSymbol, orderSymbol: orderedInSymbol)
+        }
+
+        let membership: WindowSpaceMembership
+        if let copySpacesForWindows {
+            let windowArray = unsafeBitCast(NSArray(object: NSNumber(value: id)), to: CFArray.self)
+            if let raw = copySpacesForWindows(cid, 7, windowArray) {
+                let result = raw.takeRetainedValue()
+                if let numbers = result as? [NSNumber] {
+                    let values = Set(numbers.map(\.uint64Value).filter { $0 != 0 })
+                    membership = values.isEmpty ? .empty : .spaces(values)
+                } else {
+                    membership = .unavailable("unexpectedArrayElementType")
+                }
+            } else {
+                membership = .unavailable("nullResult")
+            }
+        } else {
+            membership = .unavailable("symbolUnavailable")
+        }
+
+        let order: WindowOrderMembership
+        if let windowIsOrderedIn {
+            var value: UInt8 = 0
+            let status = windowIsOrderedIn(cid, id, &value)
+            if status == 0 {
+                order = value == 0 ? .orderedOut : .orderedIn
+            } else {
+                order = .unavailable("error:\(status)")
+            }
+        } else {
+            order = .unavailable("symbolUnavailable")
+        }
+
+        return WindowServerWindowEvidence(spaces: membership, order: order,
+            spacesSymbol: copySpacesSymbol, orderSymbol: orderedInSymbol)
     }
 }
 
@@ -770,6 +868,110 @@ final class MacStage {
             "CGrows=\(String(describing: rows?.map { $0.diagnostics }))")
         return StripEvidenceSample(rows: rows, ax: ax, processLaunch: launch, tracked: tracked,
                                    started: start, ended: end, observationClean: clean)
+    }
+
+    // Opt-in, read-only cross-layer evidence. SkyLight reports desktop Space
+    // placement and order-in state; neither is Stage Manager group membership.
+    func captureStageContinuityEvidence(ids: [WindowID], expectedSpace: UInt64,
+                                        phase: String, log: (String) -> Void) -> StageContinuityEvidenceSample {
+        let start = ProcessInfo.processInfo.systemUptime
+        let activeBefore = spaces.current()
+        let unique = Array(Set(ids).sorted())
+        let selected = Array(unique.prefix(StageEvidencePolicy.maximumWindowIDs))
+        let limitTruncated = unique.count > selected.count
+        var windows: [WindowID: WindowServerWindowEvidence] = [:]
+        for id in selected {
+            guard canContinue(), spaces.current() == expectedSpace else { break }
+            let evidence = spaces.windowEvidence(id)
+            windows[id] = evidence
+            let active = spaces.current()
+            log("Stage evidence SkyLight phase=\(phase) id=\(id) " +
+                "spaces=\(evidence.spaces.diagnostic) order=\(evidence.order.diagnostic) " +
+                "spacesSymbol=\(evidence.spacesSymbol) spaceSelector=7 orderSymbol=\(evidence.orderSymbol) " +
+                "activeSpace=\(String(describing: active)) stageGroupContinuity=unproven")
+        }
+        let activeAfterWindows = spaces.current()
+        inspectStageEvidenceAXSchema(phase: phase, expectedSpace: expectedSpace, log: log)
+        let activeAfter = spaces.current()
+        let truncated = limitTruncated || windows.count != selected.count
+        let bracketMatches = activeBefore == expectedSpace && activeAfterWindows == expectedSpace &&
+            activeAfter == expectedSpace && canContinue() && windows.count == selected.count
+        log("Stage evidence SkyLight sample phase=\(phase) requested=\(unique.count) sampled=\(windows.count) " +
+            "truncated=\(truncated) startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
+            "activeSpaceBefore=\(String(describing: activeBefore)) activeSpaceAfter=\(String(describing: activeAfter)) " +
+            "bracketMatches=\(bracketMatches) stageGroupContinuity=unproven authorizationUse=none")
+        return StageContinuityEvidenceSample(activeSpaceBefore: activeBefore, activeSpaceAfter: activeAfter,
+            windows: windows, started: start, ended: ProcessInfo.processInfo.systemUptime,
+            bracketMatches: bracketMatches, truncated: truncated)
+    }
+
+    // Survey AX metadata names and alternate structural edges without reading
+    // titles, descriptions or window contents. Only structural values are read; this is still AX data,
+    // so it is separate from the independent SkyLight observations.
+    private func inspectStageEvidenceAXSchema(phase: String, expectedSpace: UInt64,
+                                              log: (String) -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
+        let deadline = start + 0.8
+        guard let root = root() else {
+            log("Stage evidence AX schema phase=\(phase) rootUnavailable=true stageGroupContinuity=unproven")
+            return
+        }
+        let edges = ["AXChildren", "AXWindows", "AXContents", "AXRows", "AXVisibleChildren", "AXSelectedChildren"]
+        var stack: [(AXUIElement, Int, String)] = [(root, 0, "application")]
+        var seen: [AXUIElement] = []
+        var visited = 0
+        var failures = 0
+        var truncated = false
+        func safe() -> Bool {
+            ProcessInfo.processInfo.systemUptime < deadline &&
+                spaces.current() == expectedSpace && canContinue()
+        }
+        while let (element, depth, edge) = stack.popLast() {
+            guard visited < 80, depth <= 16, safe() else { truncated = true; break }
+            if seen.contains(where: { CFEqual($0, element) }) { continue }
+            seen.append(element)
+            visited += 1
+            var rawAttributes: CFArray?
+            let attributeError = AXUIElementCopyAttributeNames(element, &rawAttributes)
+            let attributes = attributeError == .success ? (rawAttributes as? [String] ?? []) : []
+            if attributeError != .success && attributeError != .attributeUnsupported { failures += 1 }
+            guard safe() else { truncated = true; break }
+
+            var rawParameterized: CFArray?
+            let parameterizedError = AXUIElementCopyParameterizedAttributeNames(element, &rawParameterized)
+            let parameterized = parameterizedError == .success ? (rawParameterized as? [String] ?? []) : []
+            if parameterizedError != .success && parameterizedError != .attributeUnsupported { failures += 1 }
+            guard safe() else { truncated = true; break }
+
+            let role = attribute(element, "AXRole") as? String ?? "unknown"
+            let identifier = attribute(element, "AXIdentifier") as? String
+            let groupIDs = ids(element)?.sorted()
+            let actionNames = actions(element).sorted()
+            let values = groupIDs.map { String(describing: $0) } ?? "none"
+            log("Stage evidence AX schema phase=\(phase) node=\(visited) depth=\(depth) edge=\(edge) " +
+                "role=\(role) identifier=\(String(describing: identifier)) windowsIDs=\(values) " +
+                "attributes=\(attributes.sorted()) parameterized=\(parameterized.sorted()) actions=\(actionNames)")
+            guard safe() else { truncated = true; break }
+
+            for name in edges where attributes.contains(name) {
+                var raw: CFTypeRef?
+                let error = AXUIElementCopyAttributeValue(element, name as CFString, &raw)
+                guard safe() else { truncated = true; break }
+                if error == .success, let raw {
+                    if CFGetTypeID(raw) == AXUIElementGetTypeID() {
+                        stack.append((raw as! AXUIElement, depth + 1, name))
+                    } else if let children = raw as? [AXUIElement] {
+                        stack.append(contentsOf: children.map { ($0, depth + 1, name) })
+                    }
+                } else if error != .attributeUnsupported && error != .noValue {
+                    failures += 1
+                }
+            }
+            if truncated { break }
+        }
+        log("Stage evidence AX schema summary phase=\(phase) visited=\(visited) truncated=\(truncated) " +
+            "failures=\(failures) startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
+            "stageGroupContinuity=unproven authorizationUse=none")
     }
 
     func captureStripEvidence(original: Snapshot, group: Set<WindowID>,

@@ -4,7 +4,7 @@ import CoreGraphics
 import Foundation
 
 enum Mode: String {
-    case paused, observe, preserve, preserveWithShiftClick, preserveWithDrag, preserveWithStripEvidence, dragDiagnostic, dragInterruptionTest, dragWitnessOnly
+    case paused, observe, stageEvidenceDiagnostic, preserve, preserveWithShiftClick, preserveWithDrag, preserveWithStripEvidence, dragDiagnostic, dragInterruptionTest, dragWitnessOnly
 
     var usesGesture: Bool {
         self == .preserveWithShiftClick || usesDrag
@@ -55,6 +55,11 @@ struct PendingEmptyStripTransition {
     let generation: UInt64
 }
 
+struct StageEvidenceCheckpoint {
+    let snapshot: Snapshot
+    let sample: StageContinuityEvidenceSample
+}
+
 struct Transaction {
     let previous: Snapshot
     let pending: Set<WindowID>
@@ -92,6 +97,7 @@ final class Engine {
     private var baselineReading: Reading?
     private var transaction: Transaction?
     private var emptyStripTransition: PendingEmptyStripTransition?
+    private var stageEvidenceBaseline: StageEvidenceCheckpoint?
     private var lastStatus = ""
     private var lastAXTrust: Bool?
     private var cooldownUntil: TimeInterval = 0
@@ -111,7 +117,48 @@ final class Engine {
         stabilizer.reset()
         stripAvailability.reset()
         emptyStripTransition = nil
+        stageEvidenceBaseline = nil
         transaction = nil
+    }
+
+    private func captureStageEvidence(_ reading: Reading, phase: String,
+                                      additional: Set<WindowID> = []) -> StageEvidenceCheckpoint {
+        let ids = StageEvidencePolicy.allTrackedIDs(reading.snapshot, additional: additional)
+        let sample = mac.captureStageContinuityEvidence(ids: ids, expectedSpace: reading.snapshot.space,
+                                                        phase: phase, log: log.write)
+        return StageEvidenceCheckpoint(snapshot: reading.snapshot, sample: sample)
+    }
+
+    private func logStageEvidenceComparison(before: StageEvidenceCheckpoint,
+                                            after: StageEvidenceCheckpoint,
+                                            ids: [WindowID]) {
+        for id in ids {
+            let old = before.sample.windows[id]
+            let new = after.sample.windows[id]
+            let comparison = StageEvidencePolicy.compare(old?.spaces, new?.spaces)
+            log.write("Stage evidence comparison id=\(id) " +
+                "beforeSpaces=\(old?.spaces.diagnostic ?? "unavailable:noBaseline") " +
+                "afterSpaces=\(new?.spaces.diagnostic ?? "unavailable:noSample") " +
+                "spaceComparison=\(comparison.rawValue) " +
+                "beforeOrder=\(old?.order.diagnostic ?? "unavailable:noBaseline") " +
+                "afterOrder=\(new?.order.diagnostic ?? "unavailable:noSample") " +
+                "beforeActiveSpace=\(String(describing: before.sample.activeSpaceAfter)) " +
+                "afterActiveSpace=\(String(describing: after.sample.activeSpaceAfter)) " +
+                "beforeBracket=\(before.sample.bracketMatches) afterBracket=\(after.sample.bracketMatches) " +
+                "stageGroupContinuity=unproven")
+        }
+        if let anchor = after.snapshot.visible.sorted().first {
+            for id in ids where id != anchor {
+                let relation = StageEvidencePolicy.relation(after.sample.windows[id]?.spaces,
+                                                            after.sample.windows[anchor]?.spaces)
+                log.write("Stage evidence Space relation anchor=\(anchor) id=\(id) relation=\(relation.rawValue) " +
+                          "stageGroupContinuity=unproven")
+            }
+        }
+        log.write("Stage evidence comparison complete ids=\(ids) " +
+            "beforeSpace=\(before.snapshot.space) afterSpace=\(after.snapshot.space) " +
+            "beforeBracket=\(before.sample.bracketMatches) afterBracket=\(after.sample.bracketMatches) " +
+            "stageGroupContinuity=unproven authorizationUse=none")
     }
 
     private func logOutcome(_ tx: Transaction, reading: Reading, reason: String) {
@@ -198,7 +245,8 @@ final class Engine {
         guard let reading = mac.read() else { reset(); report("Stage data unavailable — no action taken"); return }
         let current = reading.snapshot
         guard mac.canContinue() else { reset(); return }
-        if transaction == nil, handleEmptyStripTransition(reading, generation: generation, readStarted: now) {
+        if transaction == nil, mode != .stageEvidenceDiagnostic,
+           handleEmptyStripTransition(reading, generation: generation, readStarted: now) {
             return
         }
         if var tx = transaction, tx.diagnosticObservation, !tx.axObservationRetired {
@@ -324,6 +372,7 @@ final class Engine {
             reset()
             baseline = current
             baselineReading = reading
+            if mode == .stageEvidenceDiagnostic { stageEvidenceBaseline = captureStageEvidence(reading, phase: "spaceReset") }
             report("Desktop changed — baseline reset")
             return
         }
@@ -698,7 +747,11 @@ final class Engine {
             baseline = current
             baselineReading = reading
             log.write("baseline space=\(current.space) visible=\(current.visible.sorted()) groups=\(current.groups.map { $0.sorted() }) \(reading.diagnostics)")
+            if mode == .stageEvidenceDiagnostic {
+                stageEvidenceBaseline = captureStageEvidence(reading, phase: "baseline")
+            }
             let status = mode == .observe ? "Observing — no window changes" :
+                mode == .stageEvidenceDiagnostic ? "Stage evidence armed — read-only" :
                 mode.isDragDiagnostic ? "Drag diagnostic armed — awaiting a stage transition" :
                 "Preserving existing windows"
             report(status)
@@ -710,6 +763,18 @@ final class Engine {
         baselineReading = reading
         let candidates = MergePolicy.candidates(previous: previous, current: current)
         log.write("transition space=\(current.space) before=\(previous.visible.sorted()) after=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) candidates=\(candidates.map { $0.sorted() }) \(reading.diagnostics)")
+        if mode == .stageEvidenceDiagnostic {
+            let tracked = StageEvidencePolicy.allTrackedIDs(previous: previous, current: current)
+            let after = captureStageEvidence(reading, phase: "transition", additional: Set(tracked))
+            if let before = stageEvidenceBaseline, before.snapshot == previous {
+                logStageEvidenceComparison(before: before, after: after, ids: tracked)
+            } else {
+                log.write("Stage evidence comparison unavailable reason=baselineMismatch tracked=\(tracked) stageGroupContinuity=unproven")
+            }
+            stageEvidenceBaseline = after
+            report("Stage evidence sampled — no recovery actions")
+            return
+        }
         guard let group = candidates.first else { return }
         if mode == .observe { report("Observed displacement — would merge \(group.sorted())"); return }
         if mode.isDragDiagnostic {
@@ -1076,6 +1141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.isEnabled = false; menu.addItem(status); menu.addItem(.separator())
         for (value, title, selector) in [(Mode.preserve, "Preserve existing windows", #selector(preserve)),
                                           (.observe, "Observe only (diagnostics)", #selector(observe)),
+                                          (.stageEvidenceDiagnostic, "Stage evidence diagnostic (read-only)", #selector(stageEvidenceDiagnostic)),
                                           (.paused, "Pause (native behavior)", #selector(pause)),
                                           (.preserveWithShiftClick, "Preserve with Shift-click fallback (experimental)", #selector(preserveWithShiftClick)),
                                           (.preserveWithDrag, "Preserve with drag fallback (no Shift, experimental)", #selector(preserveWithDrag)),
@@ -1115,7 +1181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func select(_ value: Mode) {
         mode = value
         for (m, entry) in choices { entry.state = m == value ? .on : .off }
-        item.button?.title = value.preserves ? "SG●" : value == .observe ? "SG?" : "SG○"
+        item.button?.title = value.preserves ? "SG●" : (value == .observe || value == .stageEvidenceDiagnostic) ? "SG?" : "SG○"
         item.button?.toolTip = "StageGuard: \(value.rawValue)"
         status.title = "Changing mode…"
         engine.setMode(value)
@@ -1128,6 +1194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func dragInterruptionTest() { select(.dragInterruptionTest) }
     @objc private func dragWitnessOnly() { select(.dragWitnessOnly) }
     @objc private func observe() { select(.observe) }
+    @objc private func stageEvidenceDiagnostic() { select(.stageEvidenceDiagnostic) }
     @objc private func pause() { select(.paused) }
     @objc private func requestPermission() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
