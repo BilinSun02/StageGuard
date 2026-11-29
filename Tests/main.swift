@@ -434,6 +434,24 @@ check(stripIdentity(owner: false) == .ownerChanged, "PID change classified")
 check(stripIdentity(process: false) == .processChanged, "process launch change overrides equal AX result")
 check(stripIdentity(ax: false) == .axIdentityChanged, "different retained AX identity classified")
 
+check(StripEvidenceNumber.resolve(attribute: 576, spi: 576) == .bothNumbers(576),
+      "direct number sources agree")
+check(StripEvidenceNumber.resolve(attribute: nil, spi: 576) == .privateNumber(576),
+      "SPI works without AXWindowNumber")
+check(StripEvidenceNumber.resolve(attribute: 576, spi: nil) == .publicNumber(576),
+      "unavailable SPI preserves attribute evidence")
+check(StripEvidenceNumber.resolve(attribute: 576, spi: 221) == .conflict,
+      "contradictory direct IDs never select either")
+check(StripEvidenceNumber.resolve(attribute: 576, spi: 221).id == nil,
+      "conflict cannot supply a numeric mapping")
+check(StripEvidenceNumber.resolve(attribute: 0, spi: 0) == .unavailable,
+      "null window IDs cannot be identity evidence")
+check(StripEvidenceNumber.resolve(attribute: nil, spi: nil) == .unavailable,
+      "both unavailable stays unknown")
+check(StripEvidenceNumber.resolve(attribute: nil, spi: 576).id == 576 &&
+      StripEvidenceNumber.resolve(attribute: nil, spi: 576).label == "privateSPI",
+      "private mapping reports its actual provenance")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])

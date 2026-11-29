@@ -1014,7 +1014,8 @@ final class Engine {
         log.write("AX original authorization group=\(group.sorted()) inputBoundaryUptime=\(observation.inputBoundary) " +
                   "generation=\(appliedGeneration) observerID=\(observation.observer)")
         let stripEvidence = mode == .preserveWithStripEvidence
-            ? mac.captureStripEvidence(original: snapshot, group: group, observation: observation, log: log.write)
+            ? mac.captureStripEvidence(original: snapshot, group: group, observation: observation,
+                context: context, log: log.write)
             : nil
         // The ordinary fresh snapshot, identity, observer and deadline checks
         // inside add() are still performed after all diagnostic reads.

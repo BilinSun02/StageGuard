@@ -176,6 +176,41 @@ struct RecoveryRestorationScope {
 
 // Residual AX recovery is limited to descendants of the first exact group.
 // The original expectation and already verified members never shrink.
+// Two independent read-only window-number sources. A contradictory number
+// is not eligible for geometry fallback, even in evidence-only collection.
+enum StripEvidenceNumber: Equatable {
+    case publicNumber(WindowID), privateNumber(WindowID), bothNumbers(WindowID)
+    case unavailable, conflict
+
+    static func resolve(attribute: WindowID?, spi: WindowID?) -> Self {
+        let a = attribute.flatMap { $0 == 0 ? nil : $0 }
+        let b = spi.flatMap { $0 == 0 ? nil : $0 }
+        switch (a, b) {
+        case let (a?, b?): return a == b ? .bothNumbers(a) : .conflict
+        case let (a?, nil): return .publicNumber(a)
+        case let (nil, b?): return .privateNumber(b)
+        case (nil, nil): return .unavailable
+        }
+    }
+
+    var id: WindowID? {
+        switch self {
+        case .publicNumber(let id), .privateNumber(let id), .bothNumbers(let id): return id
+        case .unavailable, .conflict: return nil
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .publicNumber: return "AXWindowNumber"
+        case .privateNumber: return "privateSPI"
+        case .bothNumbers: return "bothNumbers"
+        case .unavailable: return "unavailable"
+        case .conflict: return "conflict"
+        }
+    }
+}
+
 // Diagnostic classifications only. Never consumed by recovery authorization.
 enum StripEvidenceIdentity: String {
     case sameNumberedAX, sameGeometryMappedAX, sameCGOwnerOnly
