@@ -53,6 +53,7 @@ final class Engine {
     private var timer: DispatchSourceTimer?
     private var mode: Mode = .paused
     private var stabilizer = Stabilizer()
+    private var stripAvailability = StripAvailabilityGuard()
     private var baseline: Snapshot?
     private var transaction: Transaction?
     private var lastStatus = ""
@@ -67,7 +68,12 @@ final class Engine {
         DispatchQueue.main.async { [weak self] in self?.onStatus?(status) }
     }
 
-    private func reset() { baseline = nil; stabilizer.reset(); transaction = nil }
+    private func reset() {
+        baseline = nil
+        stabilizer.reset()
+        stripAvailability.reset()
+        transaction = nil
+    }
 
     private func logOutcome(_ tx: Transaction, reading: Reading, reason: String) {
         let expected = tx.previous.visible.union(tx.started.visible)
@@ -154,14 +160,25 @@ final class Engine {
             }
             transaction = tx
         }
-        if let baseline, MergePolicy.stripTemporarilyUnavailable(previous: baseline, current: current) {
-            if let tx = transaction, now >= tx.deadline {
-                logOutcome(tx, reading: reading, reason: "stripUnavailableAtDeadline")
-                reset()
-                report("Merge stopped — strip unavailable")
+        if let baseline {
+            switch stripAvailability.evaluate(previous: baseline, current: current, now: now) {
+            case .holdStarted:
+                let previousStrip = baseline.groups.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
+                log.write("Strip unavailable grace started graceSeconds=\(stripAvailability.gracePeriod) " +
+                          "previousVisible=\(baseline.visible.sorted()) previousStrip=\(previousStrip.sorted()) " +
+                          "currentVisible=\(current.visible.sorted()) space=\(current.space)")
+                stabilizer.reset()
+                return
+            case .holding:
+                stabilizer.reset()
+                return
+            case .expired:
+                log.write("Strip unavailable grace expired action=stableRebaseOnly noMutation=true " +
+                          "previousVisible=\(baseline.visible.sorted()) currentVisible=\(current.visible.sorted()) " +
+                          "space=\(current.space)")
+            case .available:
+                break
             }
-            stabilizer.reset()
-            return
         }
         guard stabilizer.ingest(current) else {
             // A posted drag must not wait indefinitely for identical readings.
@@ -230,7 +247,9 @@ final class Engine {
                     transaction = nil; baseline = current
                     let terminalLabel = mode.isDragDiagnostic ? "Drag diagnostic timeout" : "Merge timeout"
                     log.write("\(terminalLabel) unverified=\(tx.pending.subtracting(current.visible).sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
-                    log.write("\(mode.isDragDiagnostic ? "Drag diagnostic terminal" : "Fallback terminal") mode=\(mode.rawValue) reason=\(tx.fallbackReason) foreground=\(String(describing: tx.foreground?.state)) group=\(tx.pending.sorted())")
+                    let observedPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                    let owners = tx.foreground?.owners.sorted() ?? []
+                    log.write("\(mode.isDragDiagnostic ? "Drag diagnostic terminal" : "Fallback terminal") mode=\(mode.rawValue) reason=\(tx.fallbackReason) foreground=\(String(describing: tx.foreground?.state)) observedPID=\(String(describing: observedPID)) owners=\(owners) group=\(tx.pending.sorted())")
                     logOutcome(tx, reading: reading,
                                reason: mode.isDragDiagnostic ? "dragDiagnosticTimeout" : "timeout")
                     report(mode.isDragDiagnostic

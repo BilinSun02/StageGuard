@@ -23,12 +23,12 @@ enum RecoveryStrategy: Equatable {
 struct MergePolicy {
     static func stripTemporarilyUnavailable(previous: Snapshot, current: Snapshot) -> Bool {
         guard previous.space == current.space, current.groups.isEmpty,
-              previous.visible.isSubset(of: current.visible) else { return false }
+              !previous.groups.isEmpty else { return false }
         let previousStrip = previous.groups.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
-        // An overlay can hide the entire AX strip while CoreGraphics reports some
-        // of its thumbnails as on-screen windows. Keep the last coherent baseline.
-        return !previousStrip.isDisjoint(with: current.visible)
-            && !previousStrip.isSubset(of: current.visible)
+        // An empty AX strip is ambiguous when any previously sidelined window
+        // is still absent from the visible set. This includes stage replacement:
+        // the previous on-stage window need not remain visible during the transition.
+        return !previousStrip.isEmpty && !previousStrip.isSubset(of: current.visible)
     }
 
     static func candidates(previous: Snapshot, current: Snapshot) -> [Set<WindowID>] {
@@ -48,6 +48,59 @@ struct MergePolicy {
         let lost = remaining.subtracting(current.visible)
         return current.groups.filter { !$0.isEmpty && $0.isSubset(of: lost) }
             .sorted { $0.sorted().lexicographicallyPrecedes($1.sorted()) }.first
+    }
+}
+
+// Bound the time spent trusting a snapshot whose previously populated AX strip
+// has temporarily vanished. Once the grace expires, allow a stable, no-mutation
+// rebase; do not repeatedly restart the grace for the same baseline.
+struct StripAvailabilityGuard {
+    enum Decision: Equatable {
+        case available
+        case holdStarted
+        case holding
+        case expired
+    }
+
+    private enum State {
+        case idle
+        case holding(previous: Snapshot, startedAt: TimeInterval)
+        case expired(previous: Snapshot)
+    }
+
+    let gracePeriod: TimeInterval
+    private var state: State = .idle
+
+    init(gracePeriod: TimeInterval = 3.0) {
+        precondition(gracePeriod.isFinite && gracePeriod > 0)
+        self.gracePeriod = gracePeriod
+    }
+
+    mutating func reset() { state = .idle }
+
+    mutating func evaluate(previous: Snapshot, current: Snapshot,
+                           now: TimeInterval) -> Decision {
+        guard MergePolicy.stripTemporarilyUnavailable(previous: previous, current: current) else {
+            state = .idle
+            return .available
+        }
+
+        switch state {
+        case .idle:
+            state = .holding(previous: previous, startedAt: now)
+            return .holdStarted
+        case .holding(let heldPrevious, let startedAt) where heldPrevious == previous:
+            guard now - startedAt < gracePeriod else {
+                state = .expired(previous: previous)
+                return .expired
+            }
+            return .holding
+        case .expired(let heldPrevious) where heldPrevious == previous:
+            return .available
+        default:
+            state = .holding(previous: previous, startedAt: now)
+            return .holdStarted
+        }
     }
 }
 

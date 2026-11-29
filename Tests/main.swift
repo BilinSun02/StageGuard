@@ -32,6 +32,30 @@ let afterOverlay = s([8], [[1, 2], [9]])
 check(MergePolicy.stripTemporarilyUnavailable(previous: withStrip, current: overlay), "empty strip with some thumbnail IDs on-screen preserves the baseline")
 check(!MergePolicy.stripTemporarilyUnavailable(previous: withStrip, current: s([1, 2, 8, 9])), "empty strip can represent all groups merged")
 check(!MergePolicy.stripTemporarilyUnavailable(previous: withStrip, current: s([1, 2, 8], space: 2)), "empty strip on another desktop resets the baseline")
+let replacementBefore = s([161], [[341], [221], [139]])
+let replacementEmpty = s([341])
+let replacementRestored = s([341], [[139], [161], [221]])
+check(!replacementBefore.visible.isSubset(of: replacementEmpty.visible) &&
+      MergePolicy.stripTemporarilyUnavailable(previous: replacementBefore, current: replacementEmpty),
+      "empty strip during stage replacement preserves the old baseline even when its visible window disappears")
+check(MergePolicy.candidates(previous: replacementBefore, current: replacementRestored) == [[161]],
+      "restored strip recovers the displaced prior group candidate")
+check(!MergePolicy.stripTemporarilyUnavailable(previous: replacementBefore,
+      current: s([341, 221, 139])), "empty strip is coherent when every previously sidelined ID is visible")
+var stripGuard = StripAvailabilityGuard(gracePeriod: 3)
+check(stripGuard.evaluate(previous: replacementBefore, current: replacementEmpty, now: 10) == .holdStarted,
+      "first ambiguous empty-strip snapshot starts a bounded grace period")
+check(stripGuard.evaluate(previous: replacementBefore, current: replacementEmpty, now: 12.9) == .holding,
+      "ambiguous strip remains held inside the grace period")
+check(stripGuard.evaluate(previous: replacementBefore, current: replacementEmpty, now: 13) == .expired,
+      "empty-strip grace expires at its fixed deadline")
+check(stripGuard.evaluate(previous: replacementBefore, current: replacementEmpty, now: 13.1) == .available,
+      "expired empty-strip episode does not rearm indefinitely")
+check(stripGuard.evaluate(previous: replacementBefore, current: replacementRestored, now: 13.2) == .available,
+      "restored AX strip clears the unavailable-strip episode")
+stripGuard.reset()
+check(stripGuard.evaluate(previous: replacementBefore, current: replacementEmpty, now: 14) == .holdStarted,
+      "explicit reset permits a new bounded observation episode")
 check(MergePolicy.candidates(previous: withStrip, current: afterOverlay) == [[1, 2]], "switch after an overlay uses the original stage")
 check(MergePolicy.candidates(previous: old, current: s([3], [[1, 2], [9]])) == [[1, 2]], "new window replaces old group")
 check(MergePolicy.candidates(previous: old, current: s([1, 2, 3], [[9]])).isEmpty, "already additive")
