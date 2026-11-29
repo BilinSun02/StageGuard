@@ -230,47 +230,88 @@ enum ResidualAXPolicy {
         return .terminalUnrelatedStripDelta
     }
 
-    static func consistent(original: DragRestorationPlan, started: Snapshot,
-                           current: Snapshot, verified: Set<WindowID>) -> Bool {
-        guard DragRestorationPolicy.isValid(original),
-              started.space == original.space, current.space == original.space,
-              started.groups.contains(original.group),
-              started.visible.isDisjoint(with: original.group),
-              original.expectedVisible == started.visible.union(original.group),
-              verified.isSubset(of: original.group),
-              current.visible == started.visible.union(verified) else { return false }
+    enum Consistency: String {
+        case exact, invalidOriginal, changedSpace, invalidVerified, changedVisible
+        case ambiguousStrip, mixedResidual, unrelatedStripChanged, unaccountedMissing
+    }
+
+    static func consistency(original: DragRestorationPlan, started: Snapshot,
+                            current: Snapshot, verified: Set<WindowID>) -> Consistency {
+        guard DragRestorationPolicy.isValid(original), started.space == original.space,
+              started.groups.contains(original.group), started.visible.isDisjoint(with: original.group),
+              original.expectedVisible == started.visible.union(original.group) else { return .invalidOriginal }
+        guard current.space == original.space else { return .changedSpace }
+        guard verified.isSubset(of: original.group) else { return .invalidVerified }
+        guard current.visible == started.visible.union(verified) else { return .changedVisible }
         let missing = original.group.subtracting(verified)
         let unrelated = started.groups.subtracting([original.group])
         var residual = Set<Set<WindowID>>()
         var seen = Set<WindowID>()
         for group in current.groups {
             guard !group.isEmpty, group.isDisjoint(with: current.visible),
-                  seen.isDisjoint(with: group) else { return false }
+                  seen.isDisjoint(with: group) else { return .ambiguousStrip }
             seen.formUnion(group)
             if !group.isDisjoint(with: original.group) {
-                guard group.isSubset(of: missing) else { return false }
+                guard group.isSubset(of: missing) else { return .mixedResidual }
                 residual.insert(group)
             }
         }
-        return current.groups.subtracting(residual) == unrelated &&
-            residual.reduce(into: Set<WindowID>()) { $0.formUnion($1) } == missing
+        guard current.groups.subtracting(residual) == unrelated else { return .unrelatedStripChanged }
+        let accounted = residual.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
+        return accounted == missing ? .exact : .unaccountedMissing
+    }
+
+    static func consistent(original: DragRestorationPlan, started: Snapshot,
+                           current: Snapshot, verified: Set<WindowID>) -> Bool {
+        consistency(original: original, started: started, current: current, verified: verified) == .exact
+    }
+
+    struct Decision {
+        let group: Set<WindowID>?
+        let reasons: [String]
+        let scope: Consistency
+        let eligible: Set<Set<WindowID>>
+        let unattempted: Set<Set<WindowID>>
+    }
+
+    // Report independent failures from the same inputs that authorize a request.
+    // No failure can be masked by another earlier guard.
+    static func decision(original: DragRestorationPlan, started: Snapshot,
+                         current: Snapshot, verified: Set<WindowID>,
+                         attempted: Set<Set<WindowID>>, now: TimeInterval,
+                         inputBoundary: TimeInterval, safe: Bool) -> Decision {
+        let scope = consistency(original: original, started: started, current: current, verified: verified)
+        let missing = original.group.subtracting(verified)
+        let eligible = current.groups.filter { !$0.isEmpty && $0.isSubset(of: missing) }
+        let unattempted = eligible.subtracting(attempted)
+        var reasons: [String] = []
+        if !safe { reasons.append("authorizationUnsafe") }
+        if !now.isFinite || !inputBoundary.isFinite || now < inputBoundary {
+            reasons.append("invalidClock")
+        } else if now - inputBoundary >= requestAge {
+            reasons.append("requestAgeExceeded")
+        }
+        if verified.isEmpty { reasons.append("noVerifiedProgress") }
+        if verified == original.group { reasons.append("originalGroupComplete") }
+        if !attempted.contains(original.group) { reasons.append("originalNotAttempted") }
+        if attempted.count >= requestLimit { reasons.append("requestLimit") }
+        if scope != .exact { reasons.append(scope.rawValue) }
+        if unattempted.isEmpty {
+            reasons.append(eligible.isEmpty ? "noExactResidualGroup" : "allResidualGroupsAttempted")
+        }
+        let selected = reasons.isEmpty ? unattempted.min {
+            $0.sorted().lexicographicallyPrecedes($1.sorted())
+        } : nil
+        return Decision(group: selected, reasons: reasons, scope: scope,
+                        eligible: eligible, unattempted: unattempted)
     }
 
     static func next(original: DragRestorationPlan, started: Snapshot,
                      current: Snapshot, verified: Set<WindowID>,
                      attempted: Set<Set<WindowID>>, now: TimeInterval,
                      inputBoundary: TimeInterval, safe: Bool) -> Set<WindowID>? {
-        guard safe, now.isFinite, inputBoundary.isFinite, now >= inputBoundary,
-              now - inputBoundary < requestAge,
-              !verified.isEmpty, verified != original.group,
-              attempted.contains(original.group), attempted.count < requestLimit,
-              consistent(original: original, started: started, current: current,
-                         verified: verified) else { return nil }
-        let missing = original.group.subtracting(verified)
-        let candidates = current.groups.filter {
-            !$0.isEmpty && $0.isSubset(of: missing) && !attempted.contains($0)
-        }
-        return candidates.min { $0.sorted().lexicographicallyPrecedes($1.sorted()) }
+        decision(original: original, started: started, current: current, verified: verified,
+                 attempted: attempted, now: now, inputBoundary: inputBoundary, safe: safe).group
     }
 }
 

@@ -310,6 +310,51 @@ check(!DragRestorationPolicy.canRestore(settingsResidualStep, current: stripDelt
       foregroundPID: 1505, now: 105.01, postedAt: 102, inputIdle: true),
       "terminal strip delta does not override per-action mutation deadline")
 
+
+let r15Text = WindowGeometry(id: 872, pid: residualText.pid, frame: residualText.frame)
+let r15Settings = WindowGeometry(id: 879, pid: settingsDestination.pid, frame: settingsDestination.frame)
+let r15Finder = WindowGeometry(id: 886, pid: residualFinder.pid, frame: residualFinder.frame)
+let r15Plan = DragRestorationPlan(space: 1, group: [161,872,879], expectedVisible: [161,872,879,886],
+    originalWindows: [161: residualTerminal,872: r15Text,879: r15Settings], destination: r15Finder)
+let r15Start = s([886], [[161,872,879],[99]])
+let r15Partial = s([872,886], [[161],[879],[99]])
+func r15Decision(_ current: Snapshot = r15Partial, verified: Set<WindowID> = [872],
+                 attempted: Set<Set<WindowID>> = [[161,872,879]], now: TimeInterval = 103,
+                 safe: Bool = true) -> ResidualAXPolicy.Decision {
+    ResidualAXPolicy.decision(original: r15Plan, started: r15Start, current: current,
+        verified: verified, attempted: attempted, now: now, inputBoundary: 100, safe: safe)
+}
+let r15Selected = r15Decision()
+check(r15Selected.group == [161] && r15Selected.reasons.isEmpty &&
+      r15Selected.eligible == [[161],[879]], "R15 separate exact residuals allow deterministic selection")
+let r15Delta = r15Decision(s([872,886], [[161],[879],[99],[1000]]))
+check(r15Delta.group == nil && r15Delta.scope == .unrelatedStripChanged &&
+      r15Delta.reasons == ["unrelatedStripChanged"], "R15 unrelated strip addition alone prevents continuation")
+check(r15Decision(now: 106).reasons == ["requestAgeExceeded"], "R15 exact age limit reported")
+check(r15Decision(now: 99).reasons == ["invalidClock"], "invalid input clock diagnosed")
+check(r15Decision(now: .nan).group == nil, "nonfinite request time refused")
+check(r15Decision(safe: false).reasons == ["authorizationUnsafe"], "authorization veto diagnosed")
+let r15Multi = r15Decision(s([872,886], [[161],[879],[1000]]), now: 107, safe: false)
+check(r15Multi.group == nil && Set(r15Multi.reasons) ==
+      ["authorizationUnsafe","requestAgeExceeded","unrelatedStripChanged"],
+      "concurrent vetoes diagnosed without granting continuation")
+check(r15Decision(attempted: [[161,872,879],[161]]).group == [879],
+      "already attempted singleton cannot be selected")
+check(r15Decision(attempted: [[161,872,879],[161],[879]]).reasons == ["allResidualGroupsAttempted"],
+      "exhausted exact residual candidates diagnosed")
+check(r15Decision(attempted: [[161,872,879],[1],[2],[3]]).reasons.contains("requestLimit"),
+      "request limit diagnosed independently")
+check(r15Decision(s([872,886], [[161],[99]])).scope == .unaccountedMissing,
+      "missing residual not present in strip diagnosed")
+check(r15Decision(s([872,886], [[161,99],[879]])).scope == .mixedResidual,
+      "mixed residual diagnosed")
+check(r15Decision(s([872,886], [[161],[161,879],[99]])).scope == .ambiguousStrip,
+      "overlap diagnosed")
+check(r15Decision(s([872,886,1000], [[161],[879],[99]])).scope == .changedVisible,
+      "unexpected visible member diagnosed")
+check(r15Decision(s([872,886], [[161],[879],[99]], space: 2)).scope == .changedSpace,
+      "Space change diagnosed")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])

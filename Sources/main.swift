@@ -559,8 +559,11 @@ final class Engine {
                 var chain = tx.residual ?? ResidualAXChain(original: originalContext,
                     started: tx.started, observation: observation, generation: generation, verified: [])
                 chain.verified.formUnion(restorationResult?.restoredWindows ?? [])
-                let safe = chain.observation == observation && chain.generation == generation &&
-                    mac.canContinue() && mac.axObservationSafe()
+                let observerMatches = chain.observation == observation
+                let generationMatches = chain.generation == generation
+                let cancellationClean = mac.canContinue()
+                let inputClean = mac.axObservationSafe()
+                let safe = observerMatches && generationMatches && cancellationClean && inputClean
                 let consistent = ResidualAXPolicy.consistent(original: chain.original.plan,
                     started: chain.started, current: progressReading.snapshot, verified: chain.verified)
                 if safe, chain.verified == chain.original.plan.group,
@@ -588,16 +591,21 @@ final class Engine {
                            "Original group restored — other windows remain missing")
                     return
                 }
-                if residualProgress != .terminalUnrelatedStripDelta,
-                   let next = ResidualAXPolicy.next(original: chain.original.plan, started: chain.started,
+                let checkedAt = ProcessInfo.processInfo.systemUptime
+                let decision = ResidualAXPolicy.decision(original: chain.original.plan, started: chain.started,
                     current: progressReading.snapshot, verified: chain.verified, attempted: tx.attempted,
-                    now: ProcessInfo.processInfo.systemUptime, inputBoundary: chain.inputBoundary, safe: safe) {
+                    now: checkedAt, inputBoundary: chain.inputBoundary, safe: safe)
+                logResidualDecision(decision, chain: chain, tx: tx, current: progressReading.snapshot,
+                    checkedAt: checkedAt, phase: "afterRepair",
+                    authorization: "observerMatches=\(observerMatches) generationMatches=\(generationMatches) cancellationClean=\(cancellationClean) inputClean=\(inputClean)")
+                if residualProgress != .terminalUnrelatedStripDelta, let next = decision.group {
                     requestResidual(next, tx: tx, chain: chain, reading: progressReading)
                     return
                 }
                 log.write("Residual AX stopped verifiedWindows=\(chain.verified.sorted()) " +
                           "missing=\(chain.original.plan.group.subtracting(chain.verified).sorted()) " +
-                          "complete=false noFurtherMutation=true reason=scopeBudgetOrSafety")
+                          "complete=false noFurtherMutation=true reasons=\(decision.reasons) " +
+                          "terminalStripDelta=\(residualProgress == .terminalUnrelatedStripDelta)")
             }
             if partialMembership || tx.residual != nil {
                 transaction = nil
@@ -731,6 +739,23 @@ final class Engine {
                "Drag diagnostic armed — awaiting destination foreground")
     }
 
+    private func logResidualDecision(_ decision: ResidualAXPolicy.Decision, chain: ResidualAXChain,
+                                     tx: Transaction, current: Snapshot, checkedAt: TimeInterval,
+                                     phase: String, authorization: String) {
+        let before = chain.started.groups.subtracting([chain.original.plan.group])
+        let now = current.groups.filter { $0.isDisjoint(with: chain.original.plan.group) }
+        log.write("Residual AX selection phase=\(phase) scope=\(decision.scope.rawValue) reasons=\(decision.reasons) " +
+                  "selected=\(String(describing: decision.group?.sorted())) eligible=\(decision.eligible.map { $0.sorted() }) " +
+                  "unattempted=\(decision.unattempted.map { $0.sorted() }) attempted=\(tx.attempted.map { $0.sorted() }) " +
+                  "checkedUptime=\(checkedAt) inputBoundaryUptime=\(chain.inputBoundary) ageSeconds=\(checkedAt - chain.inputBoundary) " +
+                  "requestAgeLimit=\(ResidualAXPolicy.requestAge) requestLimit=\(ResidualAXPolicy.requestLimit) " +
+                  "originalVisible=\(chain.started.visible.sorted()) currentVisible=\(current.visible.sorted()) " +
+                  "verified=\(chain.verified.sorted()) originalStrip=\(chain.started.groups.map { $0.sorted() }) " +
+                  "currentStrip=\(current.groups.map { $0.sorted() }) unrelatedBefore=\(before.map { $0.sorted() }) " +
+                  "unrelatedNow=\(now.map { $0.sorted() }) removedGroups=\(before.subtracting(now).map { $0.sorted() }) " +
+                  "addedGroups=\(now.subtracting(before).map { $0.sorted() }) \(authorization)")
+    }
+
     private func requestResidual(_ group: Set<WindowID>, tx: Transaction,
                                  chain: ResidualAXChain, reading: Reading) {
         // No beginAXObservation, no recapture, no synthetic fallback.
@@ -745,16 +770,24 @@ final class Engine {
             baselineReading = final
             report("Residual AX recovery stopped — \(reason)")
         }
-        guard !mode.recoveryStrategy.isOneShot, mode.preserves,
-              cancellation.permits(chain.generation), appliedGeneration == chain.generation,
-              mac.activeAXObservation() == chain.observation,
-              ResidualAXPolicy.next(original: chain.original.plan, started: chain.started,
-                current: snapshot, verified: chain.verified, attempted: tx.attempted,
-                now: ProcessInfo.processInfo.systemUptime, inputBoundary: chain.inputBoundary,
-                safe: mac.canContinue()) == group,
-              let context = chain.original.subset(group, expectedVisible: snapshot.visible.union(group)),
+        guard !mode.recoveryStrategy.isOneShot, mode.preserves else { stop("modeChanged"); return }
+        guard cancellation.permits(chain.generation), appliedGeneration == chain.generation
+        else { stop("generationChanged"); return }
+        guard mac.activeAXObservation() == chain.observation
+        else { stop("observerChangedOrInputVeto"); return }
+        let checkedAt = ProcessInfo.processInfo.systemUptime
+        let decision = ResidualAXPolicy.decision(original: chain.original.plan, started: chain.started,
+            current: snapshot, verified: chain.verified, attempted: tx.attempted,
+            now: checkedAt, inputBoundary: chain.inputBoundary, safe: mac.canContinue())
+        guard decision.group == group else {
+            logResidualDecision(decision, chain: chain, tx: tx, current: snapshot,
+                                checkedAt: checkedAt, phase: "beforeRequest", authorization: "")
+            stop("selectionChanged")
+            return
+        }
+        guard let context = chain.original.subset(group, expectedVisible: snapshot.visible.union(group)),
               let preserving = chain.original.subset(chain.verified, expectedVisible: snapshot.visible)
-        else { stop("scopeBudgetOrSafety"); return }
+        else { stop("originalContextSubsetUnavailable"); return }
         log.write("Residual AX request group=\(group.sorted()) originalGroup=\(chain.original.plan.group.sorted()) " +
                   "verified=\(chain.verified.sorted()) attempt=\(tx.attempted.count + 1) " +
                   "inputBoundaryUptime=\(chain.inputBoundary) generation=\(chain.generation) observerID=\(chain.observation.observer) fallback=disabled")
