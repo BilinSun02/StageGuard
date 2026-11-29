@@ -159,6 +159,7 @@ final class SpaceReader {
     typealias WindowIsOrderedIn = @convention(c) (Int32, UInt32, UnsafeMutablePointer<UInt8>) -> Int32
 
     private let handle: UnsafeMutableRawPointer?
+    private let coreGraphicsHandle: UnsafeMutableRawPointer?
     private let connection: Connection?
     private let active: ActiveSpace?
     private let copySpacesForWindows: CopySpacesForWindows?
@@ -168,26 +169,28 @@ final class SpaceReader {
 
     init() {
         let h = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL)
+        let cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY | RTLD_LOCAL)
         handle = h
+        coreGraphicsHandle = cg
         if let h = h, let c = dlsym(h, "SLSMainConnectionID") ?? dlsym(h, "CGSMainConnectionID") {
             connection = unsafeBitCast(c, to: Connection.self)
             if let a = dlsym(h, "SLSGetActiveSpace") {
                 active = unsafeBitCast(a, to: ActiveSpace.self)
             } else { active = nil }
-            if let s = dlsym(h, "SLSCopySpacesForWindows") ?? dlsym(RTLD_DEFAULT, "SLSCopySpacesForWindows") {
+            if let s = dlsym(h, "SLSCopySpacesForWindows") {
                 copySpacesForWindows = unsafeBitCast(s, to: CopySpacesForWindows.self)
                 copySpacesSymbol = "SLSCopySpacesForWindows"
-            } else if let s = dlsym(h, "CGSCopySpacesForWindows") ?? dlsym(RTLD_DEFAULT, "CGSCopySpacesForWindows") {
+            } else if let s = dlsym(h, "CGSCopySpacesForWindows") ?? cg.flatMap { dlsym($0, "CGSCopySpacesForWindows") } {
                 copySpacesForWindows = unsafeBitCast(s, to: CopySpacesForWindows.self)
                 copySpacesSymbol = "CGSCopySpacesForWindows"
             } else {
                 copySpacesForWindows = nil
                 copySpacesSymbol = "unavailable"
             }
-            if let o = dlsym(h, "SLSWindowIsOrderedIn") ?? dlsym(RTLD_DEFAULT, "SLSWindowIsOrderedIn") {
+            if let o = dlsym(h, "SLSWindowIsOrderedIn") {
                 windowIsOrderedIn = unsafeBitCast(o, to: WindowIsOrderedIn.self)
                 orderedInSymbol = "SLSWindowIsOrderedIn"
-            } else if let o = dlsym(h, "CGSWindowIsOrderedIn") ?? dlsym(RTLD_DEFAULT, "CGSWindowIsOrderedIn") {
+            } else if let o = dlsym(h, "CGSWindowIsOrderedIn") ?? cg.flatMap { dlsym($0, "CGSWindowIsOrderedIn") } {
                 windowIsOrderedIn = unsafeBitCast(o, to: WindowIsOrderedIn.self)
                 orderedInSymbol = "CGSWindowIsOrderedIn"
             } else {
@@ -204,7 +207,10 @@ final class SpaceReader {
         }
     }
 
-    deinit { if let h = handle { dlclose(h) } }
+    deinit {
+        if let h = handle { dlclose(h) }
+        if let cg = coreGraphicsHandle { dlclose(cg) }
+    }
 
     func current() -> UInt64? {
         guard let c = connection, let a = active else { return nil }
