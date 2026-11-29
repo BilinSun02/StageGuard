@@ -212,6 +212,14 @@ final class MacStage {
         return AXUIElementCopyAttributeValue(e, name as CFString, &value) == .success ? value : nil
     }
 
+    // AXUIElement is a Core Foundation type: validate its runtime type ID
+    // before casting, rather than using Swift's unsupported conditional cast.
+    private func focusedWindow(_ app: AXUIElement) -> AXUIElement? {
+        guard let value = attribute(app, "AXFocusedWindow"),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
     private func ids(_ e: AXUIElement) -> Set<WindowID>? {
         guard let numbers = attribute(e, "AXWindowsIDs") as? [NSNumber] else { return nil }
         let ids = Set(numbers.map(\.uint32Value).filter { $0 != 0 })
@@ -380,7 +388,7 @@ final class MacStage {
 
         let appElement = AXUIElementCreateApplication(foregroundPID)
         AXUIElementSetMessagingTimeout(appElement, 0.20)
-        guard let focused = attribute(appElement, "AXFocusedWindow") as? AXUIElement,
+        guard let focused = focusedWindow(appElement),
               attribute(focused, "AXRole") as? String == "AXWindow",
               actions(focused).contains("AXRaise"),
               let destination = stageWindow(for: focused, pid: foregroundPID, among: current.windows),
@@ -585,7 +593,7 @@ final class MacStage {
                    let finalDestination = finalReading.windows.first(where: { $0.id == plan.destination.id }),
                    Int32(finalDestination.pid) == plan.destination.pid,
                    WindowFrame(finalDestination.frame).approximatelyMatches(plan.destination.frame, tolerance: 2),
-                   let focused = attribute(appElement, "AXFocusedWindow") as? AXUIElement,
+                   let focused = focusedWindow(appElement),
                    let focusedWindow = stageWindow(for: focused, pid: pid_t(plan.destination.pid),
                                                    among: finalReading.windows),
                    focusedWindow.id == plan.destination.id,
@@ -606,7 +614,7 @@ final class MacStage {
                                      windowDetails: windowDetails)
     }
 
-    private func inputIsIdle() {
+    private func inputIsIdle() -> Bool {
         let input: CGEventSourceStateID = .combinedSessionState
         let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
         let mouseButtons: [CGMouseButton] = [.left, .right, .center]
