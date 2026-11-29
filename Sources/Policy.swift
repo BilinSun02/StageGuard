@@ -77,6 +77,54 @@ enum DragRestorationPolicy {
 }
 
 
+// Read-only settling verifier. AX success is a prerequisite, not evidence
+// that CGWindow geometry has caught up. Require two consecutive observations
+// within the existing per-component tolerance; a mismatch clears the streak.
+struct DragSettlingVerifier {
+    enum Status: String { case waiting, verified, expired, cancelled }
+    let expected: Set<WindowID>
+    let deadline: TimeInterval
+    let maxSamples: Int
+    private(set) var status: Status = .waiting
+    private(set) var samples = 0
+    private(set) var verifiedWindows: Set<WindowID> = []
+    private(set) var focusVerified = false
+    private var previousMatches: Set<WindowID> = []
+    private var previousFocus = false
+
+    init(expected: Set<WindowID>, deadline: TimeInterval, maxSamples: Int = 8) {
+        self.expected = expected
+        self.deadline = deadline
+        self.maxSamples = maxSamples
+    }
+
+    mutating func observe(now: TimeInterval, safe: Bool,
+                          matches: Set<WindowID>, focusMatches: Bool) {
+        guard status == .waiting else { return }
+        guard safe else {
+            status = .cancelled
+            verifiedWindows = []
+            focusVerified = false
+            return
+        }
+        guard now.isFinite, deadline.isFinite, now <= deadline, samples < maxSamples else {
+            status = .expired
+            // No fresh observation inside the budget.
+            verifiedWindows = []
+            focusVerified = false
+            return
+        }
+        samples += 1
+        let current = matches.intersection(expected)
+        verifiedWindows = current.intersection(previousMatches)
+        focusVerified = previousFocus && focusMatches
+        previousMatches = current
+        previousFocus = focusMatches
+        if verifiedWindows == expected && focusVerified { status = .verified }
+        else if samples == maxSamples || now == deadline { status = .expired }
+    }
+}
+
 // Recovery route is explicit. The diagnostic route is intentionally one-shot:
 // it never invokes AXAddToStage and never attempts a strip-reveal retry.
 enum RecoveryStrategy: Equatable {

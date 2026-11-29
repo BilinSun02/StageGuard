@@ -317,12 +317,37 @@ final class Engine {
             var restorationResult: DragRestorationResult?
             if mode.usesDrag, tx.fallbackReason == "posted", tx.pending.isSubset(of: current.visible),
                let context = tx.dragRestoration, let postedAt = tx.dragPostedAt {
-                restorationResult = mac.restoreAfterDrag(context, current: reading, postedAt: postedAt)
+                restorationResult = mac.restoreAfterDrag(context, current: reading, postedAt: postedAt, log: log.write)
+                guard let refreshed = mac.read() else {
+                    if let result = restorationResult {
+                        log.write("Drag restoration provisional group=\(tx.pending.sorted()) \(result.diagnostics)")
+                    }
+                    log.write("Drag restoration terminal reason=finalStageReadUnavailable")
+                    reset()
+                    report("Drag ended — final membership unavailable")
+                    return
+                }
+                guard refreshed.snapshot == current else {
+                    if let result = restorationResult {
+                        log.write("Drag restoration provisional group=\(tx.pending.sorted()) \(result.diagnostics)")
+                    }
+                    logOutcome(tx, reading: refreshed, reason: "stageChangedAfterRestoration")
+                    reset()
+                    report("Drag ended — stage changed after restoration")
+                    return
+                }
+                progressReading = refreshed
+                // Do not claim settled success if the final outcome reading
+                // contradicts the verifier, or continue recovery from stale data.
+                if let result = restorationResult, !result.restoredWindows.isEmpty || result.focusRestored {
+                    if !mac.finalRestorationStillMatches(context, result: result, reading: refreshed, postedAt: postedAt) {
+                        log.write("Drag restoration provisional group=\(tx.pending.sorted()) \(result.diagnostics)")
+                        log.write("Drag restoration terminal reason=finalReadbackChanged complete=false \(refreshed.diagnostics)")
+                        restorationResult = nil
+                    }
+                }
                 if let result = restorationResult {
                     log.write("Drag restoration group=\(tx.pending.sorted()) \(result.diagnostics)")
-                }
-                if let refreshed = mac.read(), refreshed.snapshot == current {
-                    progressReading = refreshed
                 }
             } else if mode.usesDrag, tx.fallbackReason == "posted", tx.pending.isSubset(of: current.visible) {
                 log.write("Drag restoration group=\(tx.pending.sorted()) result=unavailable reason=missingCapturedContext")
@@ -341,6 +366,16 @@ final class Engine {
                 } else {
                     report("Drag diagnostic — membership observed; geometry/focus restoration incomplete")
                 }
+                return
+            }
+            // An interrupted or incomplete restoration must not trigger a new
+            // mutating group request in the same transaction.
+            if mode.usesDrag, tx.fallbackReason == "posted", restorationResult?.complete != true {
+                transaction = nil
+                baseline = progressReading.snapshot
+                baselineReading = progressReading
+                logOutcome(tx, reading: progressReading, reason: "dragRestorationIncomplete")
+                report("Drag ended — restoration incomplete; no further group requests")
                 return
             }
             if let group = MergePolicy.next(remaining: tx.previous.visible, anchor: anchor,

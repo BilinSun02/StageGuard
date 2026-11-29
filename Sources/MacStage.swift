@@ -444,7 +444,7 @@ final class MacStage {
     // generated. A short age limit, unchanged stage, idle input and no-input-
     // since-post checks prevent delayed restoration from overriding the user.
     func restoreAfterDrag(_ context: DragRestorationContext, current: Reading,
-                          postedAt: TimeInterval) -> DragRestorationResult {
+                          postedAt: TimeInterval, log: (String) -> Void) -> DragRestorationResult {
         let plan = context.plan
         let failedAll = plan.group
         let foregroundPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -536,8 +536,11 @@ final class MacStage {
                     detail += " sizeValueCreationFailed"
                 }
             }
-            if succeeded, let after = axFrame(element),
-               after.approximatelyMatches(original.frame, tolerance: 2) {
+            let after = axFrame(element)
+            let actualAX = after.map { [$0.x, $0.y, $0.width, $0.height] }
+            let target = original.frame
+            detail += " target=\([target.x, target.y, target.width, target.height]) axReadback=\(String(describing: actualAX))"
+            if succeeded, let after, after.approximatelyMatches(original.frame, tolerance: 2) {
                 restored.insert(id)
                 windowDetails[id] = detail + " readback=verified"
             } else {
@@ -546,27 +549,40 @@ final class MacStage {
             }
         }
 
-        guard let afterGeometry = read(), afterGeometry.snapshot.space == plan.space,
-              afterGeometry.snapshot.visible == plan.expectedVisible else {
-            return DragRestorationResult(restoredWindows: restored, failedWindows: failed.union(plan.group.subtracting(restored)),
+        let axVerified = restored
+        guard let afterGeometry = read(), afterGeometry.snapshot == current.snapshot else {
+            return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
                                          focusRestored: false, reason: "stageChangedAfterGeometry",
                                          windowDetails: windowDetails)
         }
-        let afterByID = Dictionary(uniqueKeysWithValues: afterGeometry.windows.map { ($0.id, $0) })
-        for id in plan.group {
-            guard let original = plan.originalWindows[id],
-                  let window = afterByID[id],
-                  Int32(window.pid) == original.pid,
-                  WindowFrame(window.frame).approximatelyMatches(original.frame, tolerance: 2) else {
-                restored.remove(id)
-                failed.insert(id)
-                windowDetails[id] = (windowDetails[id] ?? "AXReadback=verified") + " cgReadback=mismatch"
-                continue
-            }
-            windowDetails[id] = (windowDetails[id] ?? "AXReadback=verified") + " cgReadback=verified"
+        // First CG sample is diagnostic only. Do not latch a transient mismatch.
+        for id in plan.group.sorted() {
+            let original = plan.originalWindows[id]
+            let window = afterGeometry.windows.first { $0.id == id }
+            let frame = window.map { WindowFrame($0.frame) }
+            let matches = original.map { target in
+                window?.pid == target.pid &&
+                (frame?.approximatelyMatches(target.frame) ?? false)
+            } ?? false
+            windowDetails[id] = (windowDetails[id] ?? "") +
+                " firstCG=\(String(describing: frame.map { [$0.x, $0.y, $0.width, $0.height] })) firstCGMatches=\(matches)"
+        }
+        log("Drag restoration firstCG group=\(plan.group.sorted()) details=\(windowDetails) \(afterGeometry.diagnostics)")
+
+        let firstIdentitiesSafe = (Array(plan.originalWindows.values) + [plan.destination]).allSatisfy { target in
+            let windows = afterGeometry.windows.filter { $0.id == target.id }
+            return windows.count == 1 && windows[0].pid == target.pid
+        }
+        guard firstIdentitiesSafe,
+              let destinationAfterGeometry = afterGeometry.windows.first(where: { $0.id == plan.destination.id }),
+              WindowFrame(destinationAfterGeometry.frame).approximatelyMatches(plan.destination.frame) else {
+            return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
+                                         focusRestored: false, reason: "identityOrDestinationChangedAfterGeometry",
+                                         windowDetails: windowDetails)
         }
 
         var focusRestored = false
+        var focusAttempted = false
         var focusReason = "focusPreflightRefused"
         let allowedPIDs = Set(plan.originalWindows.values.map(\.pid)).union([plan.destination.pid])
         let currentForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -582,11 +598,14 @@ final class MacStage {
             let activated = destinationApp.activate(options: [.activateIgnoringOtherApps])
             if inputIsIdle(), noInputSince(postedAt), spaces.current() == plan.space,
                ProcessInfo.processInfo.systemUptime - postedAt <= 3,
-               let beforeRaise = read(), beforeRaise.snapshot.space == plan.space,
-               beforeRaise.snapshot.visible == plan.expectedVisible,
+               let beforeRaise = read(), beforeRaise.snapshot == current.snapshot,
                let destinationBeforeRaise = beforeRaise.windows.first(where: { $0.id == plan.destination.id }),
                Int32(destinationBeforeRaise.pid) == plan.destination.pid,
-               WindowFrame(destinationBeforeRaise.frame).approximatelyMatches(plan.destination.frame, tolerance: 2) {
+               WindowFrame(destinationBeforeRaise.frame).approximatelyMatches(plan.destination.frame, tolerance: 2),
+               inputIsIdle(), noInputSince(postedAt), spaces.current() == plan.space,
+               ProcessInfo.processInfo.systemUptime - postedAt <= 3,
+               allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)) {
+                focusAttempted = true
                 let raised = AXUIElementPerformAction(context.destinationElement, "AXRaise" as CFString)
                 if let finalReading = read(), finalReading.snapshot.space == plan.space,
                    finalReading.snapshot.visible == plan.expectedVisible,
@@ -608,10 +627,105 @@ final class MacStage {
             }
         }
 
+        log("Drag restoration immediateFocus group=\(plan.group.sorted()) verified=\(focusRestored) reason=\(focusReason)")
+        // No more writes below this line. The existing three-second mutation
+        // deadline remains unchanged. Allow at most 1.2 seconds of read-only
+        // settling, capped by the existing four-second post-drag window.
+        let settleDeadline = min(postedAt + 4, ProcessInfo.processInfo.systemUptime + 1.2)
+        var verifier = DragSettlingVerifier(expected: plan.group, deadline: settleDeadline)
+        let appElement = AXUIElementCreateApplication(pid_t(plan.destination.pid))
+        AXUIElementSetMessagingTimeout(appElement, 0.20)
+        func safeNow() -> Bool {
+            stageManagerEnabled() && displayCount() == 1 &&
+                spaces.current() == plan.space && inputIsIdle() && noInputSince(postedAt) &&
+                allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1))
+        }
+        while verifier.status == .waiting {
+            let beforeRead = ProcessInfo.processInfo.systemUptime
+            guard beforeRead <= settleDeadline, safeNow(),
+                  let sample = read(), sample.snapshot == current.snapshot else {
+                let now = ProcessInfo.processInfo.systemUptime
+                verifier.observe(now: now, safe: beforeRead > settleDeadline,
+                                 matches: [], focusMatches: false)
+                log("Drag restoration settle stopped status=\(verifier.status.rawValue) " +
+                    "reason=\(beforeRead > settleDeadline ? "deadline" : "inputOrStageReadChanged") uptime=\(now)")
+                break
+            }
+            let identities = plan.originalWindows.values.allSatisfy { target in
+                let windows = sample.windows.filter { $0.id == target.id }
+                return windows.count == 1 && windows[0].pid == target.pid
+            }
+            let destination = sample.windows.first { $0.id == plan.destination.id && $0.pid == plan.destination.pid }
+            let destinationSafe = sample.windows.filter { $0.id == plan.destination.id }.count == 1 &&
+                (destination.map {
+                    WindowFrame($0.frame).approximatelyMatches(plan.destination.frame)
+                } ?? false)
+            let matches = Set(plan.group.filter { id in
+                guard axVerified.contains(id), let target = plan.originalWindows[id],
+                      let window = sample.windows.first(where: { $0.id == id && $0.pid == target.pid })
+                else { return false }
+                return WindowFrame(window.frame).approximatelyMatches(target.frame)
+            })
+            let focused = focusAttempted ? focusedWindow(appElement) : nil
+            let focusMatches = focused.map {
+                CFEqual($0, context.destinationElement) &&
+                    stageWindow(for: $0, pid: pid_t(plan.destination.pid), among: sample.windows)?.id == plan.destination.id
+            } ?? false
+            let safe = identities && destinationSafe && safeNow()
+            let foregroundMatches = NSWorkspace.shared.frontmostApplication?.processIdentifier == plan.destination.pid
+            let now = ProcessInfo.processInfo.systemUptime
+            verifier.observe(now: now, safe: safe, matches: matches,
+                             focusMatches: focusMatches && foregroundMatches)
+            log("Drag restoration settle sample=\(verifier.samples) uptime=\(now) " +
+                "safe=\(safe) matches=\(matches.sorted()) focusMatches=\(focusMatches && foregroundMatches) " +
+                "verifiedWindows=\(verifier.verifiedWindows.sorted()) focusVerified=\(verifier.focusVerified) " +
+                "status=\(verifier.status.rawValue) \(sample.diagnostics)")
+            if verifier.status == .waiting {
+                Thread.sleep(forTimeInterval: min(0.10, max(0, settleDeadline - ProcessInfo.processInfo.systemUptime)))
+            }
+        }
+        restored = verifier.verifiedWindows
+        for id in plan.group {
+            windowDetails[id] = (windowDetails[id] ?? "") +
+                " settledCG=\(restored.contains(id) ? "verified" : "unverified")"
+        }
         return DragRestorationResult(restoredWindows: restored,
-                                     failedWindows: failed.union(plan.group.subtracting(restored)),
-                                     focusRestored: focusRestored, reason: focusReason,
+                                     failedWindows: plan.group.subtracting(restored),
+                                     focusRestored: verifier.focusVerified,
+                                     reason: focusReason + " settle=\(verifier.status.rawValue) samples=\(verifier.samples)",
                                      windowDetails: windowDetails)
+    }
+
+    // Reconcile the engine's final outcome read with the settled result.
+    // This is read-only, including when it refuses a previously verified result.
+    func finalRestorationStillMatches(_ context: DragRestorationContext,
+                                      result: DragRestorationResult, reading: Reading,
+                                      postedAt: TimeInterval) -> Bool {
+        let plan = context.plan
+        let allowedPIDs = Set(plan.originalWindows.values.map(\.pid)).union([plan.destination.pid])
+        func safe() -> Bool {
+            stageManagerEnabled() && displayCount() == 1 &&
+                spaces.current() == plan.space && inputIsIdle() && noInputSince(postedAt) &&
+                allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1))
+        }
+        guard safe(), reading.snapshot.space == plan.space,
+              reading.snapshot.visible == plan.expectedVisible else { return false }
+        for target in Array(plan.originalWindows.values) + [plan.destination] {
+            let windows = reading.windows.filter { $0.id == target.id }
+            guard windows.count == 1, windows[0].pid == target.pid else { return false }
+            if target.id == plan.destination.id || result.restoredWindows.contains(target.id) {
+                guard WindowFrame(windows[0].frame).approximatelyMatches(target.frame) else { return false }
+            }
+        }
+        if result.focusRestored {
+            let app = AXUIElementCreateApplication(pid_t(plan.destination.pid))
+            AXUIElementSetMessagingTimeout(app, 0.20)
+            guard let focused = focusedWindow(app), CFEqual(focused, context.destinationElement),
+                  stageWindow(for: focused, pid: pid_t(plan.destination.pid), among: reading.windows)?.id == plan.destination.id,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == plan.destination.pid
+            else { return false }
+        }
+        return safe()
     }
 
     private func inputIsIdle() -> Bool {

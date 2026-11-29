@@ -64,6 +64,39 @@ check(!DragRestorationPolicy.canRestore(restorationPlan, current: s([161, 341]),
 check(!DragRestorationPolicy.canRestore(restorationPlan, current: s([161, 341, 999]), foregroundPID: 1505,
       now: 20.9, postedAt: 20, maxAge: 3, inputIdle: true),
       "restoration refuses an unexpected additional visible window")
+
+let vmTarget = WindowFrame(CGRect(x: 137, y: 105, width: 664, height: 379))
+let vmSettled = WindowFrame(CGRect(x: 137, y: 104, width: 664, height: 380))
+check(vmSettled.approximatelyMatches(vmTarget), "VM final geometry fits unchanged two-point tolerance")
+check(!frameAfterDrag.approximatelyMatches(vmTarget), "VM initial displaced frame remains outside tolerance")
+var settling = DragSettlingVerifier(expected: [161], deadline: 12)
+settling.observe(now: 10, safe: true, matches: [], focusMatches: true)
+check(settling.status == .waiting && settling.verifiedWindows.isEmpty, "first stale CG sample is not terminal")
+settling.observe(now: 10.2, safe: true, matches: [161], focusMatches: true)
+check(settling.status == .waiting && settling.verifiedWindows.isEmpty, "one matching sample is insufficient")
+settling.observe(now: 10.4, safe: true, matches: [161], focusMatches: true)
+check(settling.status == .verified && settling.verifiedWindows == [161] && settling.focusVerified,
+      "two consecutive matching samples verify geometry and focus")
+var bouncing = DragSettlingVerifier(expected: [161], deadline: 12)
+bouncing.observe(now: 10, safe: true, matches: [161], focusMatches: true)
+bouncing.observe(now: 10.2, safe: true, matches: [], focusMatches: false)
+bouncing.observe(now: 10.4, safe: true, matches: [161], focusMatches: true)
+check(bouncing.verifiedWindows.isEmpty && !bouncing.focusVerified, "mismatch resets geometry and focus streaks")
+bouncing.observe(now: 10.5, safe: false, matches: [161], focusMatches: true)
+check(bouncing.status == .cancelled && bouncing.verifiedWindows.isEmpty && !bouncing.focusVerified,
+      "identity or input interruption cancels without verification")
+bouncing.observe(now: 10.6, safe: true, matches: [161], focusMatches: true)
+check(bouncing.status == .cancelled, "cancelled settling never rearms")
+var late = DragSettlingVerifier(expected: [161], deadline: 12)
+late.observe(now: 11.9, safe: true, matches: [161], focusMatches: true)
+late.observe(now: 12.1, safe: true, matches: [161], focusMatches: true)
+check(late.status == .expired && late.verifiedWindows.isEmpty, "late sample cannot establish success")
+var capped = DragSettlingVerifier(expected: [161], deadline: 12, maxSamples: 2)
+capped.observe(now: 10, safe: true, matches: [], focusMatches: true)
+capped.observe(now: 10.1, safe: true, matches: [], focusMatches: true)
+check(capped.status == .expired && capped.verifiedWindows.isEmpty && capped.focusVerified,
+      "sample cap reports focus independently of geometry")
+
 let incompletePlan = DragRestorationPlan(space: 1, group: [161, 162], expectedVisible: [161, 162, 341],
     originalWindows: [161: sourceGeometry], destination: destinationGeometry)
 check(!DragRestorationPolicy.isValid(incompletePlan), "restoration refuses incomplete source geometry")
