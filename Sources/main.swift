@@ -124,7 +124,7 @@ final class Engine {
 
     private func captureStageEvidence(_ reading: Reading, phase: String,
                                       additional: Set<WindowID> = []) -> StageEvidenceCheckpoint {
-        let ids = StageEvidencePolicy.trackedIDs(reading.snapshot, additional: additional)
+        let ids = StageEvidencePolicy.allTrackedIDs(reading.snapshot, additional: additional)
         let sample = mac.captureStageContinuityEvidence(ids: ids, expectedSpace: reading.snapshot.space,
                                                         phase: phase, log: log.write)
         return StageEvidenceCheckpoint(snapshot: reading.snapshot, sample: sample)
@@ -766,6 +766,7 @@ final class Engine {
             baselineReading = reading
             log.write("baseline space=\(current.space) visible=\(current.visible.sorted()) groups=\(current.groups.map { $0.sorted() }) \(reading.diagnostics)")
             let status = mode == .observe ? "Observing — no window changes" :
+                mode == .stageEvidenceDiagnostic ? "Stage evidence armed — read-only" :
                 mode.isDragDiagnostic ? "Drag diagnostic armed — awaiting a stage transition" :
                 "Preserving existing windows"
             report(status)
@@ -811,7 +812,7 @@ final class Engine {
 
         baseline = current
         baselineReading = reading
-        let tracked = StageEvidencePolicy.trackedIDs(previous: previous, current: current)
+        let tracked = StageEvidencePolicy.allTrackedIDs(previous: previous, current: current)
         log.write("Stage evidence transition space=\(current.space) beforeVisible=\(previous.visible.sorted()) " +
                   "afterVisible=\(current.visible.sorted()) beforeGroups=\(previous.groups.map { $0.sorted() }) " +
                   "afterGroups=\(current.groups.map { $0.sorted() }) tracked=\(tracked)")

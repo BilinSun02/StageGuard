@@ -566,7 +566,9 @@ check(StageEvidencePolicy.trackedIDs(evidenceSource) == [161,221,576,940],
 check(StageEvidencePolicy.trackedIDs(previous: evidenceSource, current: evidenceDestination) ==
       [161,221,576,940,1357],
       "Stage evidence compares the union of before and after IDs")
-let evidenceLarge = s(Set(Set(1...24).map(UInt32.init)))
+let evidenceLarge = s(Set((1...24).map(UInt32.init)))
+check(StageEvidencePolicy.allTrackedIDs(evidenceLarge).count == 24,
+      "Stage evidence retains full requested inventory before sampling cap")
 check(StageEvidencePolicy.trackedIDs(evidenceLarge).count == StageEvidencePolicy.maximumWindowIDs &&
       StageEvidencePolicy.trackedIDs(evidenceLarge) == Array(1...16).map(UInt32.init),
       "Stage evidence window inventory is deterministically bounded")
@@ -579,6 +581,8 @@ check(StageEvidencePolicy.compare(desktopOne, desktopTwo) == .changed,
       "different desktop Space sets are recognized as changed")
 check(StageEvidencePolicy.compare(.empty, desktopOne) == .emptyAmbiguous,
       "empty private Space results remain ambiguous")
+check(StageEvidencePolicy.compare(.spaces([]), desktopOne) == .emptyAmbiguous,
+      "empty set payloads cannot masquerade as a known Space assignment")
 check(StageEvidencePolicy.compare(.unavailable("symbolUnavailable"), desktopOne) == .unavailable,
       "unavailable private Space results remain unknown")
 check(StageEvidencePolicy.relation(desktopOne, WindowSpaceMembership.spaces([1,2])) == .overlap,
@@ -587,6 +591,8 @@ check(StageEvidencePolicy.relation(desktopOne, desktopTwo) == .disjoint,
       "disjoint desktop Space sets are reported as disjoint")
 check(StageEvidencePolicy.relation(.empty, desktopOne) == .emptyAmbiguous,
       "empty Space results cannot establish a pairwise relationship")
+check(StageEvidencePolicy.relation(.spaces([]), desktopOne) == .emptyAmbiguous,
+      "empty set payloads cannot establish pairwise Space overlap")
 check(StageEvidencePolicy.stageGroupContinuity == "unproven",
       "desktop Space co-membership never establishes Stage Manager group continuity")
 

@@ -96,21 +96,29 @@ enum StageEvidencePolicy {
     static let maximumWindowIDs = 16
     static let stageGroupContinuity = "unproven"
 
-    static func trackedIDs(_ snapshot: Snapshot, additional: Set<WindowID> = []) -> [WindowID] {
+    static func allTrackedIDs(_ snapshot: Snapshot, additional: Set<WindowID> = []) -> [WindowID] {
         let strip = snapshot.groups.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
-        return Array(snapshot.visible.union(strip).union(additional).sorted().prefix(maximumWindowIDs))
+        return snapshot.visible.union(strip).union(additional).sorted()
+    }
+
+    static func allTrackedIDs(previous: Snapshot, current: Snapshot) -> [WindowID] {
+        Array(Set(allTrackedIDs(previous)).union(allTrackedIDs(current)).sorted())
+    }
+
+    static func trackedIDs(_ snapshot: Snapshot, additional: Set<WindowID> = []) -> [WindowID] {
+        Array(allTrackedIDs(snapshot, additional: additional).prefix(maximumWindowIDs))
     }
 
     static func trackedIDs(previous: Snapshot, current: Snapshot) -> [WindowID] {
-        let previousIDs = Set(trackedIDs(previous))
-        let currentIDs = Set(trackedIDs(current))
-        return Array(previousIDs.union(currentIDs).sorted().prefix(maximumWindowIDs))
+        Array(allTrackedIDs(previous: previous, current: current).prefix(maximumWindowIDs))
     }
 
     static func compare(_ before: WindowSpaceMembership?, _ after: WindowSpaceMembership?) -> WindowSpaceComparison {
         guard let before, let after else { return .unavailable }
         switch (before, after) {
-        case let (.spaces(a), .spaces(b)): return a == b ? .unchanged : .changed
+        case let (.spaces(a), .spaces(b)):
+            guard !a.isEmpty, !b.isEmpty else { return .emptyAmbiguous }
+            return a == b ? .unchanged : .changed
         case (.unavailable, _), (_, .unavailable): return .unavailable
         case (.empty, _), (_, .empty): return .emptyAmbiguous
         }
@@ -119,7 +127,9 @@ enum StageEvidencePolicy {
     static func relation(_ lhs: WindowSpaceMembership?, _ rhs: WindowSpaceMembership?) -> WindowSpaceRelation {
         guard let lhs, let rhs else { return .unavailable }
         switch (lhs, rhs) {
-        case let (.spaces(a), .spaces(b)): return a.isDisjoint(with: b) ? .disjoint : .overlap
+        case let (.spaces(a), .spaces(b)):
+            guard !a.isEmpty, !b.isEmpty else { return .emptyAmbiguous }
+            return a.isDisjoint(with: b) ? .disjoint : .overlap
         case (.unavailable, _), (_, .unavailable): return .unavailable
         case (.empty, _), (_, .empty): return .emptyAmbiguous
         }
