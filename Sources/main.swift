@@ -46,6 +46,15 @@ struct ResidualAXChain {
     var verified: Set<WindowID>
 }
 
+// This holds only pre-mutation evidence. The baseline and AX observer
+// remain live until a stable candidate is handed to the existing request path.
+struct PendingEmptyStripTransition {
+    var policy: EmptyStripTransitionHold
+    let anchor: Reading
+    let observation: AXObservationIdentity?
+    let generation: UInt64
+}
+
 struct Transaction {
     let previous: Snapshot
     let pending: Set<WindowID>
@@ -81,6 +90,7 @@ final class Engine {
     private var baseline: Snapshot?
     private var baselineReading: Reading?
     private var transaction: Transaction?
+    private var emptyStripTransition: PendingEmptyStripTransition?
     private var lastStatus = ""
     private var lastAXTrust: Bool?
     private var cooldownUntil: TimeInterval = 0
@@ -99,6 +109,7 @@ final class Engine {
         baselineReading = nil
         stabilizer.reset()
         stripAvailability.reset()
+        emptyStripTransition = nil
         transaction = nil
     }
 
@@ -172,7 +183,7 @@ final class Engine {
         guard mode != .paused, cancellation.permits(generation) else { return }
         mac.canContinue = { [cancellation] in cancellation.permits(generation) }
         defer {
-            if transaction == nil { mac.endAXObservation() }
+            if transaction == nil && emptyStripTransition == nil { mac.endAXObservation() }
         }
         let axTrusted = AXIsProcessTrusted()
         if lastAXTrust != axTrusted {
@@ -186,6 +197,9 @@ final class Engine {
         guard let reading = mac.read() else { reset(); report("Stage data unavailable — no action taken"); return }
         let current = reading.snapshot
         guard mac.canContinue() else { reset(); return }
+        if transaction == nil, handleEmptyStripTransition(reading, generation: generation, readStarted: now) {
+            return
+        }
         if var tx = transaction, tx.diagnosticObservation, !tx.axObservationRetired {
             let observedAt = ProcessInfo.processInfo.systemUptime
             let observerSafe = mac.axObservationSafe()
@@ -695,12 +709,108 @@ final class Engine {
         request(group, previous: previous, previousReading: previousReading, reading: reading)
     }
 
+    // Called only before any transaction exists. A hold cannot turn an
+    // anchor-loss during accepted AX recovery into a new authorization.
+    private func handleEmptyStripTransition(_ reading: Reading, generation: UInt64,
+                                            readStarted: TimeInterval) -> Bool {
+        let current = reading.snapshot
+        func abandon(_ reason: String) {
+            log.write("Empty-strip transition abandoned reason=\(reason) noMutation=true action=stableRebaseOnly " +
+                      "visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) \(mac.quietObservationDiagnostics())")
+            reset()
+            report("Empty-strip transition stopped — \(reason)")
+        }
+        guard let previous = baseline, let originalReading = baselineReading else {
+            if emptyStripTransition != nil { abandon("baselineUnavailable"); return true }
+            return false
+        }
+        if emptyStripTransition == nil {
+            guard EmptyStripTransitionHold.needed(previous: previous, current: current) else { return false }
+            let owners = Set(reading.windows.map(\.pid))
+            let oldOwners = Set(originalReading.windows.map(\.pid))
+            let initial = reading.foregroundPID
+            guard !owners.isEmpty,
+                  initial.map({ owners.contains($0) || oldOwners.contains($0) }) ?? true else {
+                abandon("unrelatedInitialForeground"); return true
+            }
+            var observation: AXObservationIdentity?
+            if mode != .observe {
+                let extended = mode == .dragInterruptionTest || mode == .dragWitnessOnly
+                let status = mac.beginAXObservation(continuingSince: readStarted, recordFirstVeto: extended)
+                guard status == "active", let active = mac.activeAXObservation() else {
+                    abandon("observerUnavailableOrInterrupted:\(status)"); return true
+                }
+                observation = active
+            }
+            let deadline = readStarted + stripAvailability.gracePeriod
+            let policy = EmptyStripTransitionHold(previous: previous, anchor: current, owners: owners,
+                initialPID: initial, deadline: deadline)
+            emptyStripTransition = PendingEmptyStripTransition(policy: policy, anchor: reading,
+                observation: observation, generation: generation)
+            log.write("Empty-strip transition held before=\(previous.visible.sorted()) anchor=\(current.visible.sorted()) " +
+                      "lost=\(previous.visible.subtracting(current.visible).sorted()) previousStrip=\(previous.groups.map { $0.sorted() }) " +
+                      "deadlineUptime=\(deadline) inputBoundaryUptime=\(String(describing: observation?.inputBoundary)) " +
+                      "observerID=\(String(describing: observation?.observer)) generation=\(generation)")
+            stabilizer.reset()
+        }
+        guard var hold = emptyStripTransition else { return true }
+        let identityMatches = reading.windows.count == hold.anchor.windows.count &&
+            reading.windows.allSatisfy { window in
+                hold.anchor.windows.filter { $0.id == window.id && $0.pid == window.pid }.count == 1
+            }
+        let authorization = mode == .observe ||
+            (hold.observation != nil && mac.activeAXObservation() == hold.observation)
+        let live = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let checkedAt = ProcessInfo.processInfo.systemUptime
+        let decision = hold.policy.observe(current: current, now: checkedAt,
+            safe: authorization && hold.generation == generation && mac.canContinue(),
+            identitiesMatch: identityMatches, readingPID: reading.foregroundPID, livePID: live)
+        log.write("Empty-strip transition sample uptime=\(checkedAt) decision=\(decision) " +
+                  "observerMatches=\(authorization) identitiesMatch=\(identityMatches) " +
+                  "visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) " +
+                  "readingPID=\(String(describing: reading.foregroundPID)) livePID=\(String(describing: live))")
+        switch decision {
+        case .waiting:
+            emptyStripTransition = hold
+        case .refused(let reason):
+            abandon(reason)
+        case .ready(let group):
+            guard ProcessInfo.processInfo.systemUptime < hold.policy.deadline else {
+                abandon("deadlineAtHandoff"); return true
+            }
+            guard mac.canContinue(),
+                  mode == .observe || (hold.observation != nil && mac.activeAXObservation() == hold.observation) else {
+                abandon("authorizationChangedAtHandoff"); return true
+            }
+            emptyStripTransition = nil
+            stripAvailability.reset()
+            stabilizer.reset()
+            baseline = current
+            baselineReading = reading
+            log.write("Empty-strip transition resolved group=\(group.sorted()) before=\(previous.visible.sorted()) " +
+                      "after=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) " +
+                      "inputBoundaryUptime=\(String(describing: hold.observation?.inputBoundary)) " +
+                      "observerID=\(String(describing: hold.observation?.observer)) generation=\(generation)")
+            if mode == .observe {
+                report("Observed displacement — would merge \(group.sorted())")
+            } else if mode.isDragDiagnostic {
+                scheduleDragDiagnostic(group, previous: previous, previousReading: originalReading,
+                    reading: reading, retainingObservation: hold.observation)
+            } else {
+                request(group, previous: previous, previousReading: originalReading,
+                    reading: reading, retainingObservation: hold.observation)
+            }
+        }
+        return true
+    }
+
     // This opt-in route deliberately skips AXAddToStage. It waits for a known
     // destination owner to become foreground, then permits exactly one native
     // drag attempt. The same fresh exact-thumbnail, global hit-test, Space,
     // snapshot and input-idle guards remain inside MacStage.gesture().
     private func scheduleDragDiagnostic(_ group: Set<WindowID>, previous: Snapshot,
-                                         previousReading: Reading?, reading: Reading) {
+                                         previousReading: Reading?, reading: Reading,
+                                         retainingObservation: AXObservationIdentity? = nil) {
         let owners = Set(reading.windows.map(\.pid))
         let initialPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let foreground = ForegroundGate(owners: owners, initialPID: initialPID)
@@ -711,7 +821,12 @@ final class Engine {
             return
         }
         let extended = mode == .dragInterruptionTest || mode == .dragWitnessOnly
-        let observerStatus = mac.beginAXObservation(recordFirstVeto: extended)
+        let observerStatus: String
+        if let retainingObservation {
+            observerStatus = mac.activeAXObservation() == retainingObservation ? "active" : "interrupted"
+        } else {
+            observerStatus = mac.beginAXObservation(recordFirstVeto: extended)
+        }
         guard observerStatus == "active", mac.axObservationSafe() else {
             log.write("Drag diagnostic refused reason=pendingObserverUnavailableOrInterrupted observer=\(observerStatus) noInputPosted=true" +
                       (extended ? " " + mac.quietObservationDiagnostics() : ""))
@@ -811,7 +926,8 @@ final class Engine {
 
     private func request(_ group: Set<WindowID>, previous: Snapshot, previousReading: Reading?,
                          reading: Reading, attempted: Set<Set<WindowID>> = [],
-                         continuingSince: TimeInterval? = nil) {
+                         continuingSince: TimeInterval? = nil,
+                         retainingObservation: AXObservationIdentity? = nil) {
         let snapshot = reading.snapshot
         guard mode.preserves, mode.recoveryStrategy.usesAXAddToStage else { return }
         // First request: owners of the new stage. Later requests: owners of
@@ -820,7 +936,12 @@ final class Engine {
         let owners = Set(reading.windows.map(\.pid))
         let initialPID = reading.foregroundPID
         let previousOwners = Set(previousReading?.windows.map(\.pid) ?? [])
-        let observerStatus = mac.beginAXObservation(continuingSince: continuingSince)
+        let observerStatus: String
+        if let retainingObservation {
+            observerStatus = mac.activeAXObservation() == retainingObservation ? "active" : "interrupted"
+        } else {
+            observerStatus = mac.beginAXObservation(continuingSince: continuingSince)
+        }
         let waitDeadline = ProcessInfo.processInfo.systemUptime + 2
         var wait = AXDestinationWait(owners: owners, previousOwners: previousOwners,
                                      initialPID: initialPID, deadline: waitDeadline)
@@ -875,7 +996,8 @@ final class Engine {
         else { refuse("inputOrCancellationDuringCapture"); return }
         let plan = context.plan
         log.write("AX restoration plan captured group=\(plan.group.sorted()) originalFrames=\(plan.originalWindows.mapValues { [$0.frame.x, $0.frame.y, $0.frame.width, $0.frame.height] }) destination=\(plan.destination.id):pid=\(plan.destination.pid) observer=active")
-        guard let observation = mac.activeAXObservation() else {
+        guard let observation = mac.activeAXObservation(),
+              retainingObservation.map({ $0 == observation }) ?? true else {
             refuse("observerChangedBeforeAXAction")
             return
         }

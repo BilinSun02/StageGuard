@@ -406,6 +406,63 @@ struct MergePolicy {
     }
 }
 
+// Pre-request empty-strip replacement: hold the original baseline only
+// while the same destination and the original input authorization survive.
+// Never used to repair a transaction that already issued a mutation.
+struct EmptyStripTransitionHold {
+    enum Decision: Equatable {
+        case waiting, ready(Set<WindowID>), refused(String)
+    }
+    let previous: Snapshot
+    let anchor: Snapshot
+    let deadline: TimeInterval
+    private var gate: ForegroundGate
+    private var stabilizer = Stabilizer()
+
+    static func needed(previous: Snapshot, current: Snapshot) -> Bool {
+        previous.space == current.space && current.groups.isEmpty &&
+            !previous.visible.subtracting(current.visible).isEmpty &&
+            !current.visible.subtracting(previous.visible).isEmpty
+    }
+
+    init(previous: Snapshot, anchor: Snapshot, owners: Set<Int32>,
+         initialPID: Int32?, deadline: TimeInterval) {
+        self.previous = previous
+        self.anchor = anchor
+        self.deadline = deadline
+        gate = ForegroundGate(owners: owners, initialPID: initialPID)
+    }
+
+    mutating func observe(current: Snapshot, now: TimeInterval, safe: Bool,
+                          identitiesMatch: Bool, readingPID: Int32?, livePID: Int32?) -> Decision {
+        guard safe else { return .refused("inputOrCancellation") }
+        guard now.isFinite, deadline.isFinite, now < deadline else { return .refused("deadline") }
+        guard current.space == anchor.space, current.visible == anchor.visible,
+              identitiesMatch else { return .refused("destinationChanged") }
+        gate.observe(readingPID)
+        gate.observe(livePID)
+        guard gate.state != .cancelled else { return .refused("foregroundChanged") }
+        let lost = previous.visible.subtracting(anchor.visible)
+        var accounted = Set<WindowID>()
+        var seen = Set<WindowID>()
+        for group in current.groups {
+            guard !group.isEmpty, group.isDisjoint(with: current.visible),
+                  seen.isDisjoint(with: group) else { return .refused("ambiguousStrip") }
+            seen.formUnion(group)
+            if !group.isDisjoint(with: lost) {
+                guard group.isSubset(of: lost) else { return .refused("mixedSourceGroup") }
+                accounted.formUnion(group)
+            }
+        }
+        guard accounted == lost, let first = MergePolicy.candidates(previous: previous, current: current).first,
+              let pid = gate.pinnedPID, readingPID == pid, livePID == pid else {
+            stabilizer.reset()
+            return .waiting
+        }
+        return stabilizer.ingest(current) ? .ready(first) : .waiting
+    }
+}
+
 // Bound the time spent trusting a snapshot whose previously populated AX strip
 // has temporarily vanished. Once the grace expires, allow a stable, no-mutation
 // rebase; do not repeatedly restart the grace for the same baseline.

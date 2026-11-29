@@ -355,6 +355,68 @@ check(r15Decision(s([872,886,1000], [[161],[879],[99]])).scope == .changedVisibl
 check(r15Decision(s([872,886], [[161],[879],[99]], space: 2)).scope == .changedSpace,
       "Space change diagnosed")
 
+
+let sparseSource = s([161,879,940], [[969]])
+let sparseEmpty = s([969])
+let sparseRecovered = s([969], [[161,879,940]])
+check(EmptyStripTransitionHold.needed(previous: sparseSource, current: sparseEmpty),
+      "R15c holds baseline even when every old strip ID is now visible")
+check(EmptyStripTransitionHold.needed(previous: s([161]), current: s([969])),
+      "empty old strip still holds genuine replacement")
+check(!EmptyStripTransitionHold.needed(previous: sparseSource, current: s([161,879,940,969])),
+      "all previous windows still visible needs no replacement hold")
+check(!EmptyStripTransitionHold.needed(previous: sparseSource, current: s([969], space: 2)),
+      "different Space never starts a replacement hold")
+check(!EmptyStripTransitionHold.needed(previous: sparseSource, current: s([161,879])),
+      "closure without new destination is not a replacement")
+func sparseHold() -> EmptyStripTransitionHold {
+    EmptyStripTransitionHold(previous: sparseSource, anchor: sparseEmpty,
+        owners: [1392], initialPID: 6351, deadline: 103)
+}
+var sparse = sparseHold()
+check(sparse.observe(current: sparseEmpty, now: 100, safe: true, identitiesMatch: true,
+      readingPID: 6351, livePID: 6351) == .waiting, "old foreground lag and empty strip remain pending")
+check(sparse.observe(current: sparseRecovered, now: 101, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .waiting, "first coherent sample cannot authorize recovery")
+check(sparse.observe(current: sparseRecovered, now: 101.5, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .ready([161,879,940]), "R15c stable group resolves against original baseline")
+var holdInput = sparseHold()
+check(holdInput.observe(current: sparseRecovered, now: 101, safe: false, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .refused("inputOrCancellation"), "held transition refuses input or cancellation")
+var holdExpiry = sparseHold()
+check(holdExpiry.observe(current: sparseRecovered, now: 103, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .refused("deadline"), "late strip recovery cannot authorize")
+var holdAnchor = sparseHold()
+check(holdAnchor.observe(current: s([777], [[161,879,940]]), now: 101, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .refused("destinationChanged"), "anchor change refuses")
+var holdIdentity = sparseHold()
+check(holdIdentity.observe(current: sparseRecovered, now: 101, safe: true, identitiesMatch: false,
+      readingPID: 1392, livePID: 1392) == .refused("destinationChanged"), "PID identity change refuses")
+var holdSpace = sparseHold()
+check(holdSpace.observe(current: s([969], [[161,879,940]], space: 2), now: 101, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .refused("destinationChanged"), "Space change during hold refuses")
+var holdMixed = sparseHold()
+check(holdMixed.observe(current: s([969], [[161,879,940,777]]), now: 101, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .refused("mixedSourceGroup"), "mixed source thumbnail refuses")
+var holdOverlap = sparseHold()
+check(holdOverlap.observe(current: s([969], [[161,879],[879,940]]), now: 101, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .refused("ambiguousStrip"), "overlap refuses")
+var holdMissing = sparseHold()
+check(holdMissing.observe(current: s([969], [[161,879]]), now: 101, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .waiting, "unaccounted displaced source cannot authorize")
+var holdForeground = sparseHold()
+check(holdForeground.observe(current: sparseRecovered, now: 101, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .waiting &&
+      holdForeground.observe(current: sparseRecovered, now: 101.5, safe: true, identitiesMatch: true,
+      readingPID: 6351, livePID: 6351) == .refused("foregroundChanged"), "pinned destination cannot revert to old owner")
+var holdBounce = sparseHold()
+check(holdBounce.observe(current: sparseRecovered, now: 101, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .waiting &&
+      holdBounce.observe(current: sparseEmpty, now: 101.5, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .waiting &&
+      holdBounce.observe(current: sparseRecovered, now: 102, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .waiting, "empty strip bounce resets stable candidate streak")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])
