@@ -172,9 +172,9 @@ final class SpaceReader {
         let cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY | RTLD_LOCAL)
         handle = h
         coreGraphicsHandle = cg
-        if let h = h, let c = dlsym(h, "SLSMainConnectionID") ?? dlsym(h, "CGSMainConnectionID") {
+        if let h = h, let c = dlsym(h, "SLSMainConnectionID") ?? dlsym(h, "CGSMainConnectionID") ?? cg.flatMap({ dlsym($0, "_CGSDefaultConnection") }) {
             connection = unsafeBitCast(c, to: Connection.self)
-            if let a = dlsym(h, "SLSGetActiveSpace") {
+            if let a = dlsym(h, "SLSGetActiveSpace") ?? dlsym(h, "CGSGetActiveSpace") ?? cg.flatMap({ dlsym($0, "CGSGetActiveSpace") }) {
                 active = unsafeBitCast(a, to: ActiveSpace.self)
             } else { active = nil }
             if let s = dlsym(h, "SLSCopySpacesForWindows") {
