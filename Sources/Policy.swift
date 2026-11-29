@@ -8,6 +8,75 @@ struct Snapshot: Equatable {
     let groups: Set<Set<WindowID>>
 }
 
+
+struct WindowFrame: Equatable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    init(_ rect: CGRect) {
+        x = rect.origin.x
+        y = rect.origin.y
+        width = rect.size.width
+        height = rect.size.height
+    }
+
+    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+    var isUsable: Bool {
+        [x, y, width, height].allSatisfy(\.isFinite) && width >= 100 && height >= 80
+    }
+
+    func approximatelyMatches(_ other: WindowFrame, tolerance: Double = 2) -> Bool {
+        tolerance.isFinite && tolerance >= 0 &&
+        abs(x - other.x) <= tolerance && abs(y - other.y) <= tolerance &&
+        abs(width - other.width) <= tolerance && abs(height - other.height) <= tolerance
+    }
+}
+
+struct WindowGeometry: Equatable {
+    let id: WindowID
+    let pid: Int32
+    let frame: WindowFrame
+}
+
+struct DragRestorationPlan: Equatable {
+    let space: UInt64
+    let group: Set<WindowID>
+    let expectedVisible: Set<WindowID>
+    let originalWindows: [WindowID: WindowGeometry]
+    let destination: WindowGeometry
+}
+
+enum DragRestorationPolicy {
+    static func isValid(_ plan: DragRestorationPlan) -> Bool {
+        guard !plan.group.isEmpty, plan.group.count <= 16,
+              Set(plan.originalWindows.keys) == plan.group,
+              plan.group.isSubset(of: plan.expectedVisible),
+              plan.expectedVisible.contains(plan.destination.id),
+              !plan.group.contains(plan.destination.id),
+              plan.destination.pid > 0, plan.destination.frame.isUsable else { return false }
+        return plan.originalWindows.allSatisfy { id, window in
+            id == window.id && window.pid > 0 && window.frame.isUsable
+        }
+    }
+
+    static func canRestore(_ plan: DragRestorationPlan, current: Snapshot,
+                           foregroundPID: Int32?, now: TimeInterval,
+                           postedAt: TimeInterval, maxAge: TimeInterval = 3,
+                           inputIdle: Bool) -> Bool {
+        guard isValid(plan), current.space == plan.space,
+              current.visible == plan.expectedVisible,
+              let foregroundPID, now.isFinite, postedAt.isFinite,
+              maxAge.isFinite, maxAge > 0, now >= postedAt,
+              now - postedAt <= maxAge, inputIdle else { return false }
+        let sourcePIDs = Set(plan.originalWindows.values.map(\.pid))
+        return foregroundPID == plan.destination.pid || sourcePIDs.contains(foregroundPID)
+    }
+}
+
+
 // Recovery route is explicit. The diagnostic route is intentionally one-shot:
 // it never invokes AXAddToStage and never attempts a strip-reveal retry.
 enum RecoveryStrategy: Equatable {
@@ -211,7 +280,7 @@ struct DragSubmissionTrace {
 // Bounded mouse-only receipt evidence. Never retain metadata for untagged
 // input, even if it appears to originate from this process.
 struct DragReceiptTrace {
-    struct Sample {
+    struct Sample: Equatable {
         let type: UInt32
         let timestamp: UInt64
         let receivedAt: TimeInterval
@@ -244,16 +313,43 @@ struct DragReceiptTrace {
         samples.append(sample())
     }
 
-    var completeSequence: Bool {
-        disabledCount == 0 && overflow == 0 &&
-        samples.map(\.type) == [1] + Array(repeating: UInt32(6), count: 12) + [2]
+    enum SequenceStatus: String {
+        case complete, duplicateMouseUp, incomplete, malformed, disabled, overflow
     }
+
+    var mouseUpCount: Int { samples.filter { $0.type == 2 }.count }
+    var extraMouseUpCount: Int { max(0, mouseUpCount - 1) }
+    var adjacentExactDuplicateCount: Int {
+        zip(samples, samples.dropFirst()).filter { pair in
+            pair.0.type == pair.1.type && pair.0.timestamp == pair.1.timestamp &&
+            pair.0.number == pair.1.number && pair.0.x == pair.1.x && pair.0.y == pair.1.y &&
+            pair.0.flags == pair.1.flags && pair.0.clickState == pair.1.clickState &&
+            pair.0.sourcePID == pair.1.sourcePID && pair.0.targetPID == pair.1.targetPID
+        }.count
+    }
+
+    var sequenceStatus: SequenceStatus {
+        if disabledCount > 0 { return .disabled }
+        if overflow > 0 { return .overflow }
+        let expected = [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [UInt32(2)]
+        let actual = samples.map(\.type)
+        if actual == expected { return .complete }
+        if actual == expected + [UInt32(2)] { return .duplicateMouseUp }
+        if actual.count < expected.count || !actual.contains(1) || !actual.contains(2) {
+            return .incomplete
+        }
+        return .malformed
+    }
+
+    var completeSequence: Bool { sequenceStatus == .complete }
 
     var diagnostics: String {
         let gaps = zip(samples, samples.dropFirst()).map { ($1.receivedAt - $0.receivedAt) * 1000 }
         return "tag=\(tag) taggedCount=\(samples.count) untaggedCount=\(untaggedCount) " +
             "ownUntaggedCount=\(ownUntaggedCount) overflow=\(overflow) disabledCount=\(disabledCount) " +
-            "completeSequence=\(completeSequence) receivedTypes=\(samples.map(\.type)) " +
+            "sequenceStatus=\(sequenceStatus.rawValue) completeSequence=\(completeSequence) " +
+            "mouseUpCount=\(mouseUpCount) extraMouseUpCount=\(extraMouseUpCount) " +
+            "adjacentExactDuplicateCount=\(adjacentExactDuplicateCount) receivedTypes=\(samples.map(\.type)) " +
             "receivedTimestampsNs=\(samples.map(\.timestamp)) receivedGapsMs=\(gaps) " +
             "receivedNumbers=\(samples.map(\.number)) receivedX=\(samples.map(\.x)) receivedY=\(samples.map(\.y)) " +
             "receivedFlags=\(samples.map(\.flags)) receivedClickStates=\(samples.map(\.clickState)) " +

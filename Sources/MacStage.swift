@@ -15,6 +15,28 @@ struct StageWindow {
     let frame: CGRect
 }
 
+struct DragRestorationContext {
+    let plan: DragRestorationPlan
+    let sourceElements: [WindowID: AXUIElement]
+    let destinationElement: AXUIElement
+}
+
+struct DragRestorationResult {
+    let restoredWindows: Set<WindowID>
+    let failedWindows: Set<WindowID>
+    let focusRestored: Bool
+    let reason: String
+    var windowDetails: [WindowID: String] = [:]
+
+    var complete: Bool { failedWindows.isEmpty && !restoredWindows.isEmpty && focusRestored }
+
+    var diagnostics: String {
+        "restoredWindows=\(restoredWindows.sorted()) failedWindows=\(failedWindows.sorted()) " +
+        "windowDetails=\(windowDetails) focusRestored=\(focusRestored) " +
+        "complete=\(complete) reason=\(reason)"
+    }
+}
+
 struct Reading {
     let snapshot: Snapshot
     let buttons: [StageButton]
@@ -263,7 +285,289 @@ final class MacStage {
         return AXUIElementPerformAction(match.element, "AXAddToStage" as CFString)
     }
 
-    private func inputIsIdle() -> Bool {
+
+    private func axFrame(_ element: AXUIElement) -> WindowFrame? {
+        guard let position = attribute(element, "AXPosition"),
+              CFGetTypeID(position) == AXValueGetTypeID(),
+              let size = attribute(element, "AXSize"),
+              CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+        return WindowFrame(CGRect(origin: origin, size: extent))
+    }
+
+    private func axWindowNumber(_ element: AXUIElement) -> WindowID? {
+        (attribute(element, "AXWindowNumber") as? NSNumber)?.uint32Value
+    }
+
+    private func isSettable(_ element: AXUIElement, _ name: String) -> Bool {
+        var settable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, name as CFString, &settable) == .success
+            && settable.boolValue
+    }
+
+    private func resolveAXWindow(pid: pid_t, id: WindowID, frame: CGRect) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.20)
+        guard let windows = attribute(app, "AXWindows") as? [AXUIElement] else { return nil }
+        let target = WindowFrame(frame)
+        let numbered = windows.filter { axWindowNumber($0) == id }
+        if numbered.count == 1 {
+            guard attribute(numbered[0], "AXRole") as? String == "AXWindow",
+                  let numberedFrame = axFrame(numbered[0]),
+                  numberedFrame.approximatelyMatches(target, tolerance: 2) else { return nil }
+            return numbered[0]
+        }
+        if numbered.count > 1 { return nil }
+        let matching = windows.filter {
+            attribute($0, "AXRole") as? String == "AXWindow"
+                && (axFrame($0)?.approximatelyMatches(target, tolerance: 2) ?? false)
+        }
+        return matching.count == 1 ? matching[0] : nil
+    }
+
+    private func stageWindow(for element: AXUIElement, pid: pid_t,
+                             among windows: [StageWindow]) -> StageWindow? {
+        if let number = axWindowNumber(element) {
+            let numbered = windows.filter { $0.pid == pid && $0.id == number }
+            if numbered.count == 1 {
+                guard let frame = axFrame(element),
+                      WindowFrame(numbered[0].frame).approximatelyMatches(frame, tolerance: 2) else { return nil }
+                return numbered[0]
+            }
+            if numbered.count > 1 { return nil }
+        }
+        guard let frame = axFrame(element) else { return nil }
+        let matching = windows.filter {
+            $0.pid == pid && WindowFrame($0.frame).approximatelyMatches(frame, tolerance: 2)
+        }
+        return matching.count == 1 ? matching[0] : nil
+    }
+
+    // Capture exact pre-drag geometry and the destination's actual AX-focused
+    // window. If either identity is ambiguous or non-restorable, refuse the
+    // drag rather than knowingly sacrificing placement or focus.
+    func captureDragRestoration(group: Set<WindowID>, previous: Reading?,
+                                current: Reading) -> DragRestorationContext? {
+        guard let previous, previous.snapshot.space == current.snapshot.space,
+              group.isSubset(of: previous.snapshot.visible),
+              let foregroundPID = current.foregroundPID,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID,
+              let app = NSRunningApplication(processIdentifier: foregroundPID),
+              !app.isTerminated, !app.isHidden else { return nil }
+
+        let appElement = AXUIElementCreateApplication(foregroundPID)
+        AXUIElementSetMessagingTimeout(appElement, 0.20)
+        guard let focused = attribute(appElement, "AXFocusedWindow") as? AXUIElement,
+              attribute(focused, "AXRole") as? String == "AXWindow",
+              actions(focused).contains("AXRaise"),
+              let destination = stageWindow(for: focused, pid: foregroundPID, among: current.windows),
+              let destinationAXFrame = axFrame(focused),
+              destinationAXFrame.approximatelyMatches(WindowFrame(destination.frame), tolerance: 2),
+              current.snapshot.visible.contains(destination.id),
+              !group.contains(destination.id) else { return nil }
+
+        let sourceWindows = previous.windows.filter { group.contains($0.id) }
+        guard sourceWindows.count == group.count else { return nil }
+        var original = [WindowID: WindowGeometry]()
+        var sourceElements = [WindowID: AXUIElement]()
+        for window in sourceWindows {
+            guard let element = resolveAXWindow(pid: window.pid, id: window.id, frame: window.frame),
+                  isSettable(element, "AXPosition"), isSettable(element, "AXSize"),
+                  let axOriginal = axFrame(element),
+                  axOriginal.approximatelyMatches(WindowFrame(window.frame), tolerance: 2) else {
+                return nil
+            }
+            original[window.id] = WindowGeometry(id: window.id, pid: Int32(window.pid),
+                                                  frame: WindowFrame(window.frame))
+            sourceElements[window.id] = element
+        }
+        let plan = DragRestorationPlan(
+            space: previous.snapshot.space,
+            group: group,
+            expectedVisible: current.snapshot.visible.union(group),
+            originalWindows: original,
+            destination: WindowGeometry(id: destination.id, pid: Int32(destination.pid),
+                                        frame: WindowFrame(destination.frame)))
+        guard DragRestorationPolicy.isValid(plan),
+              Set(sourceElements.keys) == group else { return nil }
+        return DragRestorationContext(plan: plan, sourceElements: sourceElements,
+                                      destinationElement: focused)
+    }
+
+    private func noInputSince(_ uptime: TimeInterval) -> Bool {
+        let elapsed = ProcessInfo.processInfo.systemUptime - uptime
+        guard elapsed >= 0 else { return false }
+        let input: CGEventSourceStateID = .combinedSessionState
+        let types: [CGEventType] = [
+            .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+            .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+            .otherMouseDown, .otherMouseUp, .otherMouseDragged,
+            .keyDown, .keyUp, .flagsChanged, .scrollWheel
+        ]
+        return types.allSatisfy {
+            CGEventSource.secondsSinceLastEventType(input, eventType: $0) >= elapsed
+        }
+    }
+
+    // One bounded, post-membership AX restoration. No synthetic input is
+    // generated. A short age limit, unchanged stage, idle input and no-input-
+    // since-post checks prevent delayed restoration from overriding the user.
+    func restoreAfterDrag(_ context: DragRestorationContext, current: Reading,
+                          postedAt: TimeInterval) -> DragRestorationResult {
+        let plan = context.plan
+        let failedAll = plan.group
+        let foregroundPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let now = ProcessInfo.processInfo.systemUptime
+        let idle = inputIsIdle() && noInputSince(postedAt)
+        guard DragRestorationPolicy.canRestore(plan, current: current.snapshot,
+                  foregroundPID: foregroundPID, now: now, postedAt: postedAt,
+                  maxAge: 3, inputIdle: idle),
+              stageManagerEnabled(), displayCount() == 1,
+              spaces.current() == plan.space,
+              let fresh = read(), fresh.snapshot.space == plan.space,
+              fresh.snapshot.visible == plan.expectedVisible else {
+            return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
+                                         focusRestored: false, reason: "preflightRefused")
+        }
+
+        let currentByID = Dictionary(uniqueKeysWithValues: fresh.windows.map { ($0.id, $0) })
+        guard let destinationNow = currentByID[plan.destination.id],
+              Int32(destinationNow.pid) == plan.destination.pid,
+              WindowFrame(destinationNow.frame).approximatelyMatches(plan.destination.frame, tolerance: 2) else {
+            return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
+                                         focusRestored: false, reason: "destinationWindowChanged")
+        }
+
+        var restored = Set<WindowID>()
+        var failed = Set<WindowID>()
+        var windowDetails = [WindowID: String]()
+        for id in plan.group.sorted() {
+            guard let original = plan.originalWindows[id],
+                  let currentWindow = currentByID[id],
+                  Int32(currentWindow.pid) == original.pid,
+                  let element = context.sourceElements[id],
+                  attribute(element, "AXRole") as? String == "AXWindow",
+                  let before = axFrame(element),
+                  before.approximatelyMatches(WindowFrame(currentWindow.frame), tolerance: 2),
+                  isSettable(element, "AXPosition"), isSettable(element, "AXSize"),
+                  spaces.current() == plan.space, inputIsIdle(), noInputSince(postedAt),
+                  ProcessInfo.processInfo.systemUptime - postedAt <= 3 else {
+                failed.insert(id)
+                windowDetails[id] = "identityOrSafetyPreflightFailed"
+                continue
+            }
+
+            var succeeded = true
+            var detail = "alreadyAtOriginalFrame"
+            if !before.approximatelyMatches(original.frame) {
+                var point = CGPoint(x: original.frame.x, y: original.frame.y)
+                if let value = AXValueCreate(.cgPoint, &point) {
+                    let error = AXUIElementSetAttributeValue(element, "AXPosition" as CFString, value)
+                    succeeded = error == .success
+                    detail = "positionAXError=\(error.rawValue)"
+                } else {
+                    succeeded = false
+                    detail = "positionValueCreationFailed"
+                }
+            }
+            if succeeded && (abs(before.width - original.frame.width) > 2
+                             || abs(before.height - original.frame.height) > 2) {
+                guard inputIsIdle(), noInputSince(postedAt), spaces.current() == plan.space,
+                      ProcessInfo.processInfo.systemUptime - postedAt <= 3 else {
+                    succeeded = false
+                    detail += " sizeSafetyCheckFailed"
+                    if !succeeded { failed.insert(id) }
+                    windowDetails[id] = detail
+                    continue
+                }
+                var size = CGSize(width: original.frame.width, height: original.frame.height)
+                if let value = AXValueCreate(.cgSize, &size) {
+                    let error = AXUIElementSetAttributeValue(element, "AXSize" as CFString, value)
+                    succeeded = error == .success
+                    detail += " sizeAXError=\(error.rawValue)"
+                } else {
+                    succeeded = false
+                    detail += " sizeValueCreationFailed"
+                }
+            }
+            if succeeded, let after = axFrame(element),
+               after.approximatelyMatches(original.frame, tolerance: 2) {
+                restored.insert(id)
+                windowDetails[id] = detail + " readback=verified"
+            } else {
+                failed.insert(id)
+                windowDetails[id] = detail + " readback=mismatch"
+            }
+        }
+
+        guard let afterGeometry = read(), afterGeometry.snapshot.space == plan.space,
+              afterGeometry.snapshot.visible == plan.expectedVisible else {
+            return DragRestorationResult(restoredWindows: restored, failedWindows: failed.union(plan.group.subtracting(restored)),
+                                         focusRestored: false, reason: "stageChangedAfterGeometry")
+        }
+        let afterByID = Dictionary(uniqueKeysWithValues: afterGeometry.windows.map { ($0.id, $0) })
+        for id in plan.group {
+            guard let original = plan.originalWindows[id],
+                  let window = afterByID[id],
+                  Int32(window.pid) == original.pid,
+                  WindowFrame(window.frame).approximatelyMatches(original.frame, tolerance: 2) else {
+                restored.remove(id)
+                failed.insert(id)
+            }
+        }
+
+        var focusRestored = false
+        var focusReason = "focusPreflightRefused"
+        let allowedPIDs = Set(plan.originalWindows.values.map(\.pid)).union([plan.destination.pid])
+        let currentForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if allowedPIDs.contains(Int32(currentForeground ?? -1)),
+           inputIsIdle(), noInputSince(postedAt), spaces.current() == plan.space,
+           ProcessInfo.processInfo.systemUptime - postedAt <= 3,
+           let destinationAXFrame = axFrame(context.destinationElement),
+           destinationAXFrame.approximatelyMatches(plan.destination.frame, tolerance: 2),
+           let destinationApp = NSRunningApplication(processIdentifier: pid_t(plan.destination.pid)),
+           !destinationApp.isTerminated, !destinationApp.isHidden {
+            let appElement = AXUIElementCreateApplication(pid_t(plan.destination.pid))
+            AXUIElementSetMessagingTimeout(appElement, 0.20)
+            let activated = destinationApp.activate(options: [.activateIgnoringOtherApps])
+            if inputIsIdle(), noInputSince(postedAt), spaces.current() == plan.space,
+               ProcessInfo.processInfo.systemUptime - postedAt <= 3,
+               let beforeRaise = read(), beforeRaise.snapshot.space == plan.space,
+               beforeRaise.snapshot.visible == plan.expectedVisible,
+               let destinationBeforeRaise = beforeRaise.windows.first(where: { $0.id == plan.destination.id }),
+               Int32(destinationBeforeRaise.pid) == plan.destination.pid,
+               WindowFrame(destinationBeforeRaise.frame).approximatelyMatches(plan.destination.frame, tolerance: 2) {
+                let raised = AXUIElementPerformAction(context.destinationElement, "AXRaise" as CFString)
+                if let finalReading = read(), finalReading.snapshot.space == plan.space,
+                   finalReading.snapshot.visible == plan.expectedVisible,
+                   let finalDestination = finalReading.windows.first(where: { $0.id == plan.destination.id }),
+                   Int32(finalDestination.pid) == plan.destination.pid,
+                   WindowFrame(finalDestination.frame).approximatelyMatches(plan.destination.frame, tolerance: 2),
+                   let focused = attribute(appElement, "AXFocusedWindow") as? AXUIElement,
+                   let focusedWindow = stageWindow(for: focused, pid: pid_t(plan.destination.pid),
+                                                   among: finalReading.windows),
+                   focusedWindow.id == plan.destination.id,
+                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(plan.destination.pid) {
+                    focusRestored = true
+                    focusReason = "activated=\(activated) raiseError=\(raised.rawValue)"
+                } else {
+                    focusReason = "activated=\(activated) raiseError=\(raised.rawValue) verificationFailed"
+                }
+            } else {
+                focusReason = "activated=\(activated) preRaiseSafetyCheckFailed"
+            }
+        }
+
+        return DragRestorationResult(restoredWindows: restored,
+                                     failedWindows: failed.union(plan.group.subtracting(restored)),
+                                     focusRestored: focusRestored, reason: focusReason,
+                                     windowDetails: windowDetails)
+    }
+
+    private func inputIsIdle() {
         let input: CGEventSourceStateID = .combinedSessionState
         let modifiers: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
         let mouseButtons: [CGMouseButton] = [.left, .right, .center]
@@ -487,7 +791,8 @@ final class MacStage {
             trace.submit(up, now: now, timestamp: timestamp, post: post)
             let durationMs = (now() - startedAt) * 1000
             log(plan + " result=submitted durationMs=\(durationMs) mouseUpSubmitted=true " +
-                "submitTimestampsNs=\(trace.samples.map { $0.beforeTimestamp }) " +
+                "submittedEventCount=\(trace.samples.count) submittedEventTypes=\(events.map { $0.type.rawValue }) " +
+                "submittedMouseUpCount=1 submitTimestampsNs=\(trace.samples.map { $0.beforeTimestamp }) " +
                 "localAfterPostTimestampsNs=\(trace.samples.map { $0.afterTimestamp }) " +
                 "postCallDurationsMs=\(trace.callDurationsMs) interPostGapsMs=\(trace.interCallGapsMs)")
         }

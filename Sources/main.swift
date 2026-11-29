@@ -44,6 +44,9 @@ struct Transaction {
     var fallbackReason: String
     var revealedAt: TimeInterval?
     var attempted = Set<Set<WindowID>>()
+    var previousReading: Reading? = nil
+    var dragRestoration: DragRestorationContext? = nil
+    var dragPostedAt: TimeInterval? = nil
 }
 
 final class Engine {
@@ -55,6 +58,7 @@ final class Engine {
     private var stabilizer = Stabilizer()
     private var stripAvailability = StripAvailabilityGuard()
     private var baseline: Snapshot?
+    private var baselineReading: Reading?
     private var transaction: Transaction?
     private var lastStatus = ""
     private var lastAXTrust: Bool?
@@ -70,6 +74,7 @@ final class Engine {
 
     private func reset() {
         baseline = nil
+        baselineReading = nil
         stabilizer.reset()
         stripAvailability.reset()
         transaction = nil
@@ -158,7 +163,30 @@ final class Engine {
                     }
                 }
             }
+            if mode.usesDrag, current == tx.started, tx.fallback?.isPending == true,
+               tx.dragRestoration == nil,
+               let pinnedPID = tx.foreground?.pinnedPID, pinnedPID == observedPID {
+                tx.dragRestoration = mac.captureDragRestoration(group: tx.pending,
+                    previous: tx.previousReading, current: reading)
+                if let plan = tx.dragRestoration?.plan {
+                    log.write("Drag restoration plan captured group=\(plan.group.sorted()) " +
+                              "originalFrames=\(plan.originalWindows.mapValues { [$0.frame.x, $0.frame.y, $0.frame.width, $0.frame.height] }) " +
+                              "destination=\(plan.destination.id):pid=\(plan.destination.pid):frame=\([plan.destination.frame.x, plan.destination.frame.y, plan.destination.frame.width, plan.destination.frame.height])")
+                } else {
+                    tx.fallback?.cancel()
+                    tx.fallbackReason = "restorationContextUnavailable"
+                    log.write("Drag diagnostic stopped group=\(tx.pending.sorted()) reason=restorationContextUnavailable noInputPosted=true")
+                }
+            }
             transaction = tx
+            if mode.usesDrag, tx.fallbackReason == "restorationContextUnavailable" {
+                transaction = nil
+                baseline = current
+                baselineReading = reading
+                stabilizer.reset()
+                report("Drag stopped — exact geometry/focus restoration target unavailable")
+                return
+            }
         }
         if let baseline {
             switch stripAvailability.evaluate(previous: baseline, current: current, now: now) {
@@ -191,14 +219,28 @@ final class Engine {
             return
         }
         if let before = baseline, before.space != current.space {
-            reset(); baseline = current; report("Desktop changed — baseline reset"); return
+            reset()
+            baseline = current
+            baselineReading = reading
+            report("Desktop changed — baseline reset")
+            return
         }
 
         if var tx = transaction {
+            if mode.usesDrag, tx.fallbackReason == "restorationContextUnavailable" {
+                transaction = nil
+                baseline = current
+                baselineReading = reading
+                log.write("Drag diagnostic terminal reason=restorationContextUnavailable noInputPosted=true")
+                report("Drag stopped — exact geometry/focus restoration target unavailable")
+                return
+            }
             let anchor = tx.started.visible
             guard anchor.isSubset(of: current.visible),
                   current.visible.isSubset(of: anchor.union(tx.previous.visible)) else {
-                transaction = nil; baseline = current
+                transaction = nil
+                baseline = current
+                baselineReading = reading
                 log.write("Merge stage changed anchor=\(anchor.sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
                 logOutcome(tx, reading: reading, reason: "stageChanged")
                 report("Merge stopped — stage changed"); return
@@ -209,6 +251,14 @@ final class Engine {
                 if let foregroundPID = tx.foreground?.pinnedPID,
                    let attempt = tx.fallback?.take(now: ProcessInfo.processInfo.systemUptime, deadline: tx.deadline) {
                     let label = mode.isDragDiagnostic ? "Drag diagnostic" : "Fallback"
+                    if mode.usesDrag && tx.dragRestoration == nil {
+                        tx.fallback?.cancel()
+                        tx.fallbackReason = "restorationContextUnavailable"
+                        transaction = tx
+                        log.write("Drag diagnostic stopped group=\(tx.pending.sorted()) reason=restorationContextUnavailable noInputPosted=true")
+                        report("Drag stopped — exact geometry/focus restoration target unavailable")
+                        return
+                    }
                     log.write("\(label) invoking mode=\(mode.rawValue) attempt=\(attempt.rawValue) foregroundPID=\(foregroundPID) group=\(tx.pending.sorted())")
                     let result = mac.gesture(tx.pending, expected: current, foregroundPID: foregroundPID,
                                              drag: mode.usesDrag,
@@ -218,10 +268,12 @@ final class Engine {
                     log.write("\(mode.isDragDiagnostic ? "Drag diagnostic" : "\(mode.gestureName) fallback") group=\(tx.pending.sorted()) result=\(result.rawValue) attempt=\(attempt.rawValue)")
                     tx.fallbackReason = result.rawValue
                     if result == .posted {
-                        if mode.usesDrag,
-                           let deadline = tx.fallback?.finishPostedDrag(now: returnedAt) {
-                            tx.deadline = deadline
-                            log.write("Drag verification group=\(tx.pending.sorted()) windowSeconds=4 deadlineUptime=\(deadline) retries=0")
+                        if mode.usesDrag {
+                            tx.dragPostedAt = returnedAt
+                            if let deadline = tx.fallback?.finishPostedDrag(now: returnedAt) {
+                                tx.deadline = deadline
+                                log.write("Drag verification group=\(tx.pending.sorted()) windowSeconds=4 deadlineUptime=\(deadline) retries=0")
+                            }
                         }
                         stabilizer.reset()
                     } else if result == .thumbnailUnavailable, attempt == .initial,
@@ -244,7 +296,9 @@ final class Engine {
                     return
                 }
                 if now >= tx.deadline {
-                    transaction = nil; baseline = current
+                    transaction = nil
+                    baseline = current
+                    baselineReading = reading
                     let terminalLabel = mode.isDragDiagnostic ? "Drag diagnostic timeout" : "Merge timeout"
                     log.write("\(terminalLabel) unverified=\(tx.pending.subtracting(current.visible).sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() })")
                     let observedPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -259,32 +313,55 @@ final class Engine {
                 return
             }
             log.write("Merge progress restored=\(restored.sorted()) visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) \(reading.diagnostics)")
+            var progressReading = reading
+            var restorationResult: DragRestorationResult?
+            if mode.usesDrag, tx.fallbackReason == "posted", tx.pending.isSubset(of: current.visible),
+               let context = tx.dragRestoration, let postedAt = tx.dragPostedAt {
+                restorationResult = mac.restoreAfterDrag(context, current: reading, postedAt: postedAt)
+                if let result = restorationResult {
+                    log.write("Drag restoration group=\(tx.pending.sorted()) \(result.diagnostics)")
+                }
+                if let refreshed = mac.read(), refreshed.snapshot == current {
+                    progressReading = refreshed
+                }
+            } else if mode.usesDrag, tx.fallbackReason == "posted", tx.pending.isSubset(of: current.visible) {
+                log.write("Drag restoration group=\(tx.pending.sorted()) result=unavailable reason=missingCapturedContext")
+            }
             if mode.recoveryStrategy.isOneShot {
-                transaction = nil; baseline = current
-                let outcome = MergeOutcome(expected: tx.previous.visible.union(anchor), current: current)
-                logOutcome(tx, reading: reading,
+                transaction = nil
+                baseline = progressReading.snapshot
+                baselineReading = progressReading
+                let outcome = MergeOutcome(expected: tx.previous.visible.union(anchor), current: progressReading.snapshot)
+                logOutcome(tx, reading: progressReading,
                            reason: outcome.verified ? "dragDiagnosticMembershipObserved" : "dragDiagnosticPartial")
-                report(outcome.verified
-                       ? "Drag diagnostic — membership observed (geometry/focus unverified)"
-                       : "Drag diagnostic — partial membership; inspect logs")
+                if !outcome.verified {
+                    report("Drag diagnostic — partial membership; inspect logs")
+                } else if restorationResult?.complete == true {
+                    report("Drag diagnostic — membership, geometry and focus restored")
+                } else {
+                    report("Drag diagnostic — membership observed; geometry/focus restoration incomplete")
+                }
                 return
             }
             if let group = MergePolicy.next(remaining: tx.previous.visible, anchor: anchor,
-                                            space: tx.previous.space, current: current),
+                                            space: tx.previous.space, current: progressReading.snapshot),
                !tx.attempted.contains(group), tx.attempted.count < 4 {
-                request(group, previous: tx.previous, reading: reading, attempted: tx.attempted)
+                request(group, previous: tx.previous, previousReading: tx.previousReading,
+                        reading: progressReading, attempted: tx.attempted)
                 return
             }
-            transaction = nil; baseline = current
-            let outcome = MergeOutcome(expected: tx.previous.visible.union(anchor), current: current)
+            transaction = nil; baseline = progressReading.snapshot
+            baselineReading = progressReading
+            let outcome = MergeOutcome(expected: tx.previous.visible.union(anchor), current: progressReading.snapshot)
             let reason = outcome.verified ? "membershipVerified" : tx.attempted.count >= 4 ? "requestLimit" : "noUnattemptedEligibleGroup"
-            logOutcome(tx, reading: reading, reason: reason)
+            logOutcome(tx, reading: progressReading, reason: reason)
             report(outcome.verified ? "Merge verified — prior windows on stage (occlusion not checked)" : "Merge ended — some prior windows not verified")
             return
         }
 
         guard let previous = baseline else {
             baseline = current
+            baselineReading = reading
             log.write("baseline space=\(current.space) visible=\(current.visible.sorted()) groups=\(current.groups.map { $0.sorted() }) \(reading.diagnostics)")
             let status = mode == .observe ? "Observing — no window changes" :
                 mode.isDragDiagnostic ? "Drag diagnostic armed — awaiting a stage transition" :
@@ -292,17 +369,19 @@ final class Engine {
             report(status)
             return
         }
-        guard previous != current else { return }
+        guard previous != current else { baselineReading = reading; return }
+        let previousReading = baselineReading
         baseline = current
+        baselineReading = reading
         let candidates = MergePolicy.candidates(previous: previous, current: current)
         log.write("transition space=\(current.space) before=\(previous.visible.sorted()) after=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) candidates=\(candidates.map { $0.sorted() }) \(reading.diagnostics)")
         guard let group = candidates.first else { return }
         if mode == .observe { report("Observed displacement — would merge \(group.sorted())"); return }
         if mode.isDragDiagnostic {
-            scheduleDragDiagnostic(group, previous: previous, reading: reading)
+            scheduleDragDiagnostic(group, previous: previous, previousReading: previousReading, reading: reading)
             return
         }
-        request(group, previous: previous, reading: reading)
+        request(group, previous: previous, previousReading: previousReading, reading: reading)
     }
 
     // This opt-in route deliberately skips AXAddToStage. It waits for a known
@@ -310,7 +389,7 @@ final class Engine {
     // drag attempt. The same fresh exact-thumbnail, global hit-test, Space,
     // snapshot and input-idle guards remain inside MacStage.gesture().
     private func scheduleDragDiagnostic(_ group: Set<WindowID>, previous: Snapshot,
-                                         reading: Reading) {
+                                         previousReading: Reading?, reading: Reading) {
         let owners = Set(reading.windows.map(\.pid))
         let initialPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let foreground = ForegroundGate(owners: owners, initialPID: initialPID)
@@ -321,7 +400,8 @@ final class Engine {
         transaction = Transaction(previous: previous, pending: group, started: reading.snapshot,
                                   deadline: now + 8, foreground: foreground,
                                   fallback: armed ? ShiftFallback(now: now) : nil,
-                                  fallbackReason: reason, attempted: [group])
+                                  fallbackReason: reason, attempted: [group],
+                                  previousReading: previousReading)
         log.write("Drag diagnostic setup strategy=dragOnly axAddToStage=skipped " +
                   "reason=\(reason) initialPID=\(String(describing: initialPID)) " +
                   "owners=\(owners.sorted()) group=\(group.sorted()) delaySeconds=2 deadlineSeconds=8")
@@ -329,8 +409,8 @@ final class Engine {
         report("Drag diagnostic armed — awaiting destination foreground")
     }
 
-    private func request(_ group: Set<WindowID>, previous: Snapshot, reading: Reading,
-                         attempted: Set<Set<WindowID>> = []) {
+    private func request(_ group: Set<WindowID>, previous: Snapshot, previousReading: Reading?,
+                         reading: Reading, attempted: Set<Set<WindowID>> = []) {
         let snapshot = reading.snapshot
         guard mode.preserves, mode.recoveryStrategy.usesAXAddToStage else { return }
         // First request: owners of the new stage. Later requests: owners of
@@ -354,7 +434,8 @@ final class Engine {
         transaction = Transaction(previous: previous, pending: group, started: snapshot,
                                   deadline: acceptedAt + 4, foreground: foreground,
                                   fallback: armed ? ShiftFallback(now: acceptedAt) : nil,
-                                  fallbackReason: reason, attempted: attempted.union([group]))
+                                  fallbackReason: reason, attempted: attempted.union([group]),
+                                  previousReading: previousReading)
         log.write("AXAddToStage accepted group=\(group.sorted()); awaiting verification")
         log.write("Fallback setup mode=\(mode.rawValue) reason=\(reason) initialPID=\(String(describing: foreground?.initialPID)) owners=\(owners.sorted()) group=\(group.sorted())")
         stabilizer.reset()

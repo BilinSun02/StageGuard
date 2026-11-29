@@ -32,6 +32,41 @@ let afterOverlay = s([8], [[1, 2], [9]])
 check(MergePolicy.stripTemporarilyUnavailable(previous: withStrip, current: overlay), "empty strip with some thumbnail IDs on-screen preserves the baseline")
 check(!MergePolicy.stripTemporarilyUnavailable(previous: withStrip, current: s([1, 2, 8, 9])), "empty strip can represent all groups merged")
 check(!MergePolicy.stripTemporarilyUnavailable(previous: withStrip, current: s([1, 2, 8], space: 2)), "empty strip on another desktop resets the baseline")
+let frameOriginal = WindowFrame(CGRect(x: 232, y: 84, width: 664, height: 379))
+let frameAfterDrag = WindowFrame(CGRect(x: 412, y: 288, width: 664, height: 379))
+let sourceGeometry = WindowGeometry(id: 161, pid: 1505, frame: frameOriginal)
+let destinationGeometry = WindowGeometry(id: 341, pid: 1392,
+    frame: WindowFrame(CGRect(x: 161, y: 94, width: 863, height: 436)))
+let restorationPlan = DragRestorationPlan(space: 1, group: [161], expectedVisible: [161, 341],
+    originalWindows: [161: sourceGeometry], destination: destinationGeometry)
+check(DragRestorationPolicy.isValid(restorationPlan), "drag restoration plan requires exact source and destination window identities")
+check(!frameAfterDrag.approximatelyMatches(frameOriginal), "observed drag displacement is detected as geometry drift")
+check(frameAfterDrag.approximatelyMatches(WindowFrame(CGRect(x: 412.5, y: 288, width: 664, height: 379))),
+      "geometry verification tolerates only small AX/CG rounding differences")
+check(DragRestorationPolicy.canRestore(restorationPlan, current: s([161, 341]), foregroundPID: 1505,
+      now: 20.9, postedAt: 20, maxAge: 3, inputIdle: true),
+      "restoration permits the drag-caused source app foreground within the short recovery window")
+check(DragRestorationPolicy.canRestore(restorationPlan, current: s([161, 341]), foregroundPID: 1392,
+      now: 20.9, postedAt: 20, maxAge: 3, inputIdle: true),
+      "restoration permits the original destination app foreground")
+check(!DragRestorationPolicy.canRestore(restorationPlan, current: s([161, 341]), foregroundPID: 999,
+      now: 20.9, postedAt: 20, maxAge: 3, inputIdle: true),
+      "restoration refuses an unrelated foreground app")
+check(!DragRestorationPolicy.canRestore(restorationPlan, current: s([161, 341]), foregroundPID: 1505,
+      now: 23.1, postedAt: 20, maxAge: 3, inputIdle: true),
+      "restoration expires rather than moving windows after a delayed observation")
+check(!DragRestorationPolicy.canRestore(restorationPlan, current: s([161, 341], space: 2), foregroundPID: 1505,
+      now: 20.9, postedAt: 20, maxAge: 3, inputIdle: true),
+      "restoration never crosses Spaces")
+check(!DragRestorationPolicy.canRestore(restorationPlan, current: s([161, 341]), foregroundPID: 1505,
+      now: 20.9, postedAt: 20, maxAge: 3, inputIdle: false),
+      "restoration refuses while user input is active")
+check(!DragRestorationPolicy.canRestore(restorationPlan, current: s([161, 341, 999]), foregroundPID: 1505,
+      now: 20.9, postedAt: 20, maxAge: 3, inputIdle: true),
+      "restoration refuses an unexpected additional visible window")
+let incompletePlan = DragRestorationPlan(space: 1, group: [161, 162], expectedVisible: [161, 162, 341],
+    originalWindows: [161: sourceGeometry], destination: destinationGeometry)
+check(!DragRestorationPolicy.isValid(incompletePlan), "restoration refuses incomplete source geometry")
 let replacementBefore = s([161], [[341], [221], [139]])
 let replacementEmpty = s([341])
 let replacementRestored = s([341], [[139], [161], [221]])
@@ -227,6 +262,22 @@ for type in [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [2] {
     receipt.observe(tag: 12345, sourcePID: 42) { receiptSample(type) }
 }
 check(receipt.completeSequence && receipt.samples.count == 14, "tagged down drag up sequence observed")
+var duplicateUpReceipt = DragReceiptTrace(tag: 54321, ownPID: 42)
+let duplicateUpSequence = [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [UInt32(2), UInt32(2)]
+for (index, type) in duplicateUpSequence.enumerated() {
+    duplicateUpReceipt.observe(tag: 54321, sourcePID: 42) {
+        DragReceiptTrace.Sample(type: type, timestamp: type == 2 ? 500 : UInt64(index),
+                                receivedAt: Double(index), number: 7,
+                                x: type == 2 ? 99 : Double(index), y: 20,
+                                flags: 0, clickState: 1, sourcePID: 42, targetPID: 99)
+    }
+}
+check(duplicateUpReceipt.sequenceStatus == .duplicateMouseUp &&
+      !duplicateUpReceipt.completeSequence && duplicateUpReceipt.mouseUpCount == 2 &&
+      duplicateUpReceipt.extraMouseUpCount == 1,
+      "one extra tagged mouse-up is classified separately and never called a complete drag")
+check(duplicateUpReceipt.adjacentExactDuplicateCount == 1,
+      "receipt diagnostics identify an exact adjacent duplicate payload independent of receipt timing")
 check(receipt.samples.allSatisfy { $0.timestamp == 100 && $0.number == 7 }, "receipt retains actual tagged timestamp and number")
 receipt.noteDisabled()
 check(!receipt.completeSequence && receipt.disabledCount == 1, "disabled tap invalidates complete sequence")
