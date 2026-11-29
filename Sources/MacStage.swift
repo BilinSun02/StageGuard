@@ -934,19 +934,23 @@ final class MacStage {
             var rawAttributes: CFArray?
             let attributeError = AXUIElementCopyAttributeNames(element, &rawAttributes)
             let attributes = attributeError == .success ? (rawAttributes as? [String] ?? []) : []
-            if attributeError != .success && attributeError != .attributeUnsupported { failures += 1 }
+            if attributeError != .success && attributeError != .attributeUnsupported && attributeError != .noValue { failures += 1 }
             guard safe() else { truncated = true; break }
 
             var rawParameterized: CFArray?
             let parameterizedError = AXUIElementCopyParameterizedAttributeNames(element, &rawParameterized)
             let parameterized = parameterizedError == .success ? (rawParameterized as? [String] ?? []) : []
-            if parameterizedError != .success && parameterizedError != .attributeUnsupported { failures += 1 }
+            if parameterizedError != .success && parameterizedError != .attributeUnsupported && parameterizedError != .noValue { failures += 1 }
             guard safe() else { truncated = true; break }
 
             let role = attribute(element, "AXRole") as? String ?? "unknown"
+            guard safe() else { truncated = true; break }
             let identifier = attribute(element, "AXIdentifier") as? String
+            guard safe() else { truncated = true; break }
             let groupIDs = ids(element)?.sorted()
+            guard safe() else { truncated = true; break }
             let actionNames = actions(element).sorted()
+            guard safe() else { truncated = true; break }
             let values = groupIDs.map { String(describing: $0) } ?? "none"
             log("Stage evidence AX schema phase=\(phase) node=\(visited) depth=\(depth) edge=\(edge) " +
                 "role=\(role) identifier=\(String(describing: identifier)) windowsIDs=\(values) " +

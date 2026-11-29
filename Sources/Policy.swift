@@ -116,7 +116,9 @@ enum StageEvidencePolicy {
     static func compare(_ before: WindowSpaceMembership?, _ after: WindowSpaceMembership?) -> WindowSpaceComparison {
         guard let before, let after else { return .unavailable }
         switch (before, after) {
-        case let (.spaces(a), .spaces(b)): return a == b ? .unchanged : .changed
+        case let (.spaces(a), .spaces(b)):
+            guard !a.isEmpty, !b.isEmpty else { return .emptyAmbiguous }
+            return a == b ? .unchanged : .changed
         case (.unavailable, _), (_, .unavailable): return .unavailable
         case (.empty, _), (_, .empty): return .emptyAmbiguous
         }
@@ -125,7 +127,9 @@ enum StageEvidencePolicy {
     static func relation(_ lhs: WindowSpaceMembership?, _ rhs: WindowSpaceMembership?) -> WindowSpaceRelation {
         guard let lhs, let rhs else { return .unavailable }
         switch (lhs, rhs) {
-        case let (.spaces(a), .spaces(b)): return a.isDisjoint(with: b) ? .disjoint : .overlap
+        case let (.spaces(a), .spaces(b)):
+            guard !a.isEmpty, !b.isEmpty else { return .emptyAmbiguous }
+            return a.isDisjoint(with: b) ? .disjoint : .overlap
         case (.unavailable, _), (_, .unavailable): return .unavailable
         case (.empty, _), (_, .empty): return .emptyAmbiguous
         }

@@ -581,6 +581,8 @@ check(StageEvidencePolicy.compare(desktopOne, desktopTwo) == .changed,
       "different desktop Space sets are recognized as changed")
 check(StageEvidencePolicy.compare(.empty, desktopOne) == .emptyAmbiguous,
       "empty private Space results remain ambiguous")
+check(StageEvidencePolicy.compare(.spaces([]), desktopOne) == .emptyAmbiguous,
+      "empty set payloads cannot masquerade as a known Space assignment")
 check(StageEvidencePolicy.compare(.unavailable("symbolUnavailable"), desktopOne) == .unavailable,
       "unavailable private Space results remain unknown")
 check(StageEvidencePolicy.relation(desktopOne, WindowSpaceMembership.spaces([1,2])) == .overlap,
@@ -589,6 +591,8 @@ check(StageEvidencePolicy.relation(desktopOne, desktopTwo) == .disjoint,
       "disjoint desktop Space sets are reported as disjoint")
 check(StageEvidencePolicy.relation(.empty, desktopOne) == .emptyAmbiguous,
       "empty Space results cannot establish a pairwise relationship")
+check(StageEvidencePolicy.relation(.spaces([]), desktopOne) == .emptyAmbiguous,
+      "empty set payloads cannot establish pairwise Space overlap")
 check(StageEvidencePolicy.stageGroupContinuity == "unproven",
       "desktop Space co-membership never establishes Stage Manager group continuity")
 
