@@ -193,6 +193,43 @@ check(ordinaryFallbackTiming.take(now: 101.999, deadline: 104) == nil &&
       ordinaryFallbackTiming.take(now: 102, deadline: 104) == .initial,
       "default AX fallback delay remains two seconds")
 
+
+let residualTerminal = WindowGeometry(id: 161, pid: 1505, frame: WindowFrame(CGRect(x: 384, y: 120, width: 664, height: 379)))
+let residualText = WindowGeometry(id: 452, pid: 4243, frame: WindowFrame(CGRect(x: 161, y: 56, width: 586, height: 488)))
+let residualFinder = WindowGeometry(id: 674, pid: 1392, frame: WindowFrame(CGRect(x: 161, y: 94, width: 863, height: 436)))
+let residualPlan = DragRestorationPlan(space: 1, group: [161,452], expectedVisible: [161,452,674],
+    originalWindows: [161: residualTerminal, 452: residualText], destination: residualFinder)
+let residualStarted = s([674], [[161,452], [99]])
+let residualPartial = s([452,674], [[161], [99]])
+func residualNext(_ current: Snapshot = residualPartial, verified: Set<WindowID> = [452],
+                  attempts: Set<Set<WindowID>> = [[161,452]], now: TimeInterval = 103,
+                  safe: Bool = true) -> Set<WindowID>? {
+    ResidualAXPolicy.next(original: residualPlan, started: residualStarted, current: current,
+                          verified: verified, attempted: attempts, now: now, inputBoundary: 100, safe: safe)
+}
+check(residualNext() == [161], "AX split selects exact unreturned singleton")
+check(residualNext(s([161,674], [[452],[99]]), verified: [161]) == [452],
+      "opposite split selects the opposite residual")
+check(residualNext(s([161,452,674], [[99]]), verified: [161,452]) == nil,
+      "complete original group never requests more")
+check(ResidualAXPolicy.consistent(original: residualPlan, started: residualStarted,
+      current: s([161,452,674], [[99]]), verified: [161,452]), "original group complete with unchanged unrelated strip")
+check(residualNext(s([452,674], [[161,99]])) == nil, "mixed residual group refused")
+check(residualNext(s([452,674], [[161]])) == nil, "unrelated strip change refused")
+check(residualNext(s([452,674], [[161],[99],[161,777]])) == nil, "overlapping residual refused")
+check(residualNext(s([452,674,777], [[161],[99]])) == nil, "unexpected visible member refused")
+check(residualNext(s([674], [[161,452],[99]])) == nil, "lost verified member refused")
+check(residualNext(s([452], [[161],[99],[674]])) == nil, "lost destination refused")
+check(residualNext(s([452,674], [[161],[99]], space: 2)) == nil, "different Space refused")
+check(residualNext(verified: []) == nil, "no verified progress never continues")
+check(residualNext(attempts: [[161,452],[161]]) == nil, "attempted group never repeats")
+check(residualNext(attempts: [[161,452],[2],[3],[4]]) == nil, "four requests including original is hard cap")
+check(residualNext(attempts: []) == nil, "must descend from original attempted group")
+check(residualNext(now: 106) == nil && residualNext(now: 99) == nil, "original input boundary bounds new requests")
+check(residualNext(safe: false) == nil, "input cancellation or failed scope vetoes continuation")
+check(!ResidualAXPolicy.consistent(original: residualPlan, started: residualStarted,
+      current: residualPartial, verified: [161,452]), "cumulative verification cannot mask missing membership")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])

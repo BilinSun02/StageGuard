@@ -15,10 +15,28 @@ struct StageWindow {
     let frame: CGRect
 }
 
+struct AXObservationIdentity: Equatable {
+    let observer: UUID
+    let inputBoundary: TimeInterval
+}
+
 struct DragRestorationContext {
     let plan: DragRestorationPlan
     let sourceElements: [WindowID: AXUIElement]
     let destinationElement: AXUIElement
+
+    // Derive subsets exclusively from the original captured objects/frames.
+    func subset(_ group: Set<WindowID>, expectedVisible: Set<WindowID>) -> DragRestorationContext? {
+        guard !group.isEmpty, group.isSubset(of: plan.group) else { return nil }
+        let scoped = DragRestorationPlan(space: plan.space, group: group,
+            expectedVisible: expectedVisible,
+            originalWindows: plan.originalWindows.filter { group.contains($0.key) },
+            destination: plan.destination)
+        let elements = sourceElements.filter { group.contains($0.key) }
+        guard DragRestorationPolicy.isValid(scoped), Set(elements.keys) == group else { return nil }
+        return DragRestorationContext(plan: scoped, sourceElements: elements,
+                                      destinationElement: destinationElement)
+    }
 
     func restricted(to scope: RecoveryRestorationScope) -> DragRestorationContext? {
         let scoped = scope.plan
@@ -106,6 +124,7 @@ final class SpaceReader {
 // the engine queue only passes the immutable tag and receives a final summary.
 private final class DragMouseProbe {
     let tag = Int64.random(in: 1...Int64.max)
+    let observationID = UUID()
     let veto = InputActivityVeto()
     private var trace: DragReceiptTrace
     private var tap: CFMachPort?
@@ -343,6 +362,12 @@ final class MacStage {
             (detailedInputDiagnostics ? " " + inputStateDiagnostics() : "")
     }
 
+    // The engine may carry this boundary only while the same observer remains armed.
+    func activeAXObservation() -> AXObservationIdentity? {
+        guard axObservationSafe(), let observer = axObserver, let since = axInputSince else { return nil }
+        return AXObservationIdentity(observer: observer.observationID, inputBoundary: since)
+    }
+
     func axObservationSafe() -> Bool {
         guard canContinue(), let observer = axObserver, let since = axInputSince,
               observer.veto.isClean, noInputSince(since),
@@ -494,17 +519,25 @@ final class MacStage {
     }
 
     func add(_ ids: Set<WindowID>, expected: Snapshot,
-             context: DragRestorationContext) -> AXError? {
+             context: DragRestorationContext,
+             preserving: DragRestorationContext? = nil,
+             originalObservation: AXObservationIdentity? = nil) -> AXError? {
         let pid = pid_t(context.plan.destination.pid)
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.20)
         guard let focused = focusedWindow(app), CFEqual(focused, context.destinationElement),
               let fresh = read(), fresh.snapshot == expected,
               contextMatches(context, reading: fresh, sourcesVisible: false),
+              preservedGeometryMatches(preserving, reading: fresh),
               let match = currentButton(ids, expected: expected, foregroundPID: pid),
               let focusBeforeAdd = focusedWindow(app), CFEqual(focusBeforeAdd, context.destinationElement),
               axObservationSafe(), inputIsIdle(), canContinue(),
-              let since = axInputSince, ProcessInfo.processInfo.systemUptime - since <= 6,
+              let since = axInputSince,
+              originalObservation.map({ identity in
+                  axObserver?.observationID == identity.observer &&
+                      identity.inputBoundary == since
+              }) ?? true,
+              ProcessInfo.processInfo.systemUptime - since <= ResidualAXPolicy.requestAge,
               spaces.current() == expected.space,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               canContinue() else { return nil }
@@ -512,6 +545,24 @@ final class MacStage {
     }
 
     // Re-resolve PID/window/frame mapping and compare the retained AX element.
+    // Read-only revalidation of members repaired in an earlier AX step.
+    // Both CG and AX geometry must still match the original captured frame.
+    private func preservedGeometryMatches(_ context: DragRestorationContext?,
+                                          reading: Reading) -> Bool {
+        guard let context else { return true }
+        guard reading.snapshot.space == context.plan.space,
+              contextMatches(context, reading: reading, sourcesVisible: true) else { return false }
+        for target in context.plan.originalWindows.values {
+            let rows = reading.windows.filter { $0.id == target.id }
+            guard rows.count == 1, rows[0].pid == target.pid,
+                  WindowFrame(rows[0].frame).approximatelyMatches(target.frame),
+                  let element = context.sourceElements[target.id],
+                  let frame = axFrame(element), frame.approximatelyMatches(target.frame)
+            else { return false }
+        }
+        return true
+    }
+
     private func contextMatches(_ context: DragRestorationContext, reading: Reading,
                                 sourcesVisible: Bool) -> Bool {
         let plan = context.plan
@@ -681,6 +732,8 @@ final class MacStage {
     // since-post checks prevent delayed restoration from overriding the user.
     func restoreAfterDrag(_ context: DragRestorationContext, current: Reading,
                           postedAt: TimeInterval, viaAX: Bool = false,
+                          preserving: DragRestorationContext? = nil,
+                          absoluteDeadline: TimeInterval = .infinity,
                           log: (String) -> Void) -> DragRestorationResult {
         let plan = context.plan
         let failedAll = plan.group
@@ -695,7 +748,7 @@ final class MacStage {
         let displaySafe = displayCount() == 1
         let spaceSafe = spaces.current() == plan.space
         let fresh = read()
-        guard policySafe, managerSafe, displaySafe, spaceSafe,
+        guard policySafe, now <= absoluteDeadline, managerSafe, displaySafe, spaceSafe,
               let fresh, fresh.snapshot.space == plan.space,
               fresh.snapshot == current.snapshot,
               fresh.snapshot.visible == plan.expectedVisible else {
@@ -715,6 +768,7 @@ final class MacStage {
         }
 
         guard contextMatches(context, reading: fresh, sourcesVisible: true),
+              preservedGeometryMatches(preserving, reading: fresh),
               restorationInputSafe(postedAt, viaAX: viaAX) else {
             return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
                                          focusRestored: false, reason: "identityOrInputChanged")
@@ -734,6 +788,7 @@ final class MacStage {
             guard canContinue(), restorationInputSafe(postedAt, viaAX: viaAX),
                   stageManagerEnabled(), displayCount() == 1,
                   let latest = read(), latest.snapshot == current.snapshot,
+                  preservedGeometryMatches(preserving, reading: latest),
                   let destination = latest.windows.first(where: { $0.id == plan.destination.id && $0.pid == plan.destination.pid }),
                   WindowFrame(destination.frame).approximatelyMatches(plan.destination.frame),
                   let exactDestination = resolveAXWindow(pid: plan.destination.pid, id: plan.destination.id, frame: destination.frame),
@@ -750,7 +805,7 @@ final class MacStage {
                   allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)),
                   spaces.current() == plan.space,
                   restorationInputSafe(postedAt, viaAX: viaAX),
-                  ProcessInfo.processInfo.systemUptime - postedAt <= 3,
+                  ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
                   canContinue() else { return false }
             return true
         }
@@ -768,7 +823,7 @@ final class MacStage {
                   before.approximatelyMatches(WindowFrame(currentWindow.frame), tolerance: 2),
                   isSettable(element, "AXPosition"), isSettable(element, "AXSize"),
                   spaces.current() == plan.space, restorationInputSafe(postedAt, viaAX: viaAX),
-                  ProcessInfo.processInfo.systemUptime - postedAt <= 3 else {
+                  ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline) else {
                 failed.insert(id)
                 windowDetails[id] = "identityOrSafetyPreflightFailed"
                 continue
@@ -791,7 +846,7 @@ final class MacStage {
             if succeeded && (abs(before.width - original.frame.width) > 2
                              || abs(before.height - original.frame.height) > 2) {
                 guard restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
-                      ProcessInfo.processInfo.systemUptime - postedAt <= 3 else {
+                      ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline) else {
                     succeeded = false
                     detail += " sizeSafetyCheckFailed"
                     if !succeeded { failed.insert(id) }
@@ -860,7 +915,7 @@ final class MacStage {
         let currentForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if allowedPIDs.contains(Int32(currentForeground ?? -1)),
            restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
-           ProcessInfo.processInfo.systemUptime - postedAt <= 3,
+           ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
            let destinationAXFrame = axFrame(context.destinationElement),
            destinationAXFrame.approximatelyMatches(plan.destination.frame, tolerance: 2),
            let destinationApp = NSRunningApplication(processIdentifier: pid_t(plan.destination.pid)),
@@ -874,13 +929,13 @@ final class MacStage {
             }
             let activated = destinationApp.activate(options: [.activateIgnoringOtherApps])
             if restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
-               ProcessInfo.processInfo.systemUptime - postedAt <= 3,
+               ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
                let beforeRaise = read(), beforeRaise.snapshot == current.snapshot,
                let destinationBeforeRaise = beforeRaise.windows.first(where: { $0.id == plan.destination.id }),
                Int32(destinationBeforeRaise.pid) == plan.destination.pid,
                WindowFrame(destinationBeforeRaise.frame).approximatelyMatches(plan.destination.frame, tolerance: 2),
                restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
-               ProcessInfo.processInfo.systemUptime - postedAt <= 3,
+               ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
                allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)) {
                 guard mutationSafe(target: plan.destination, element: context.destinationElement) else {
                     return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
@@ -913,7 +968,7 @@ final class MacStage {
         // No more writes below this line. The existing three-second mutation
         // deadline remains unchanged. Allow at most 1.2 seconds of read-only
         // settling, capped by the existing four-second post-drag window.
-        let settleDeadline = min(postedAt + 4, ProcessInfo.processInfo.systemUptime + 1.2)
+        let settleDeadline = min(absoluteDeadline, min(postedAt + 4, ProcessInfo.processInfo.systemUptime + 1.2))
         var verifier = DragSettlingVerifier(expected: plan.group, deadline: settleDeadline)
         let appElement = AXUIElementCreateApplication(pid_t(plan.destination.pid))
         AXUIElementSetMessagingTimeout(appElement, 0.20)
@@ -953,7 +1008,8 @@ final class MacStage {
                 CFEqual($0, context.destinationElement) &&
                     stageWindow(for: $0, pid: pid_t(plan.destination.pid), among: sample.windows)?.id == plan.destination.id
             } ?? false
-            let safe = identities && destinationSafe && safeNow()
+            let safe = identities && destinationSafe &&
+                preservedGeometryMatches(preserving, reading: sample) && safeNow()
             let foregroundMatches = NSWorkspace.shared.frontmostApplication?.processIdentifier == plan.destination.pid
             let now = ProcessInfo.processInfo.systemUptime
             verifier.observe(now: now, safe: safe, matches: matches,
@@ -982,11 +1038,14 @@ final class MacStage {
     // This is read-only, including when it refuses a previously verified result.
     func finalRestorationStillMatches(_ context: DragRestorationContext,
                                       result: DragRestorationResult, reading: Reading,
-                                      postedAt: TimeInterval, viaAX: Bool = false) -> Bool {
+                                      postedAt: TimeInterval, viaAX: Bool = false,
+                                      preserving: DragRestorationContext? = nil,
+                                      absoluteDeadline: TimeInterval = .infinity) -> Bool {
         let plan = context.plan
         let allowedPIDs = Set(plan.originalWindows.values.map(\.pid)).union([plan.destination.pid])
         func safe() -> Bool {
-            stageManagerEnabled() && displayCount() == 1 &&
+            ProcessInfo.processInfo.systemUptime <= absoluteDeadline &&
+                stageManagerEnabled() && displayCount() == 1 &&
                 spaces.current() == plan.space && restorationInputSafe(postedAt, viaAX: viaAX) &&
                 allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1))
         }
@@ -1007,6 +1066,7 @@ final class MacStage {
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == plan.destination.pid
             else { return false }
         }
+        guard preservedGeometryMatches(preserving, reading: reading) else { return false }
         if result.complete && !contextMatches(context, reading: reading, sourcesVisible: true) {
             return false
         }

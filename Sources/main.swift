@@ -35,6 +35,17 @@ final class Log {
     }
 }
 
+// Original capture and observer generation are immutable throughout a
+// residual chain. No fresh context or observer may authorize continuation.
+struct ResidualAXChain {
+    let original: DragRestorationContext
+    let started: Snapshot
+    let observation: AXObservationIdentity
+    var inputBoundary: TimeInterval { observation.inputBoundary }
+    let generation: UInt64
+    var verified: Set<WindowID>
+}
+
 struct Transaction {
     let previous: Snapshot
     let pending: Set<WindowID>
@@ -53,6 +64,8 @@ struct Transaction {
     var diagnosticObservation = false
     var interruptionArmedAt: TimeInterval? = nil
     var nextPendingLogAt: TimeInterval = 0
+    var residual: ResidualAXChain? = nil
+    var axObservationIdentity: AXObservationIdentity? = nil
 }
 
 final class Engine {
@@ -90,7 +103,7 @@ final class Engine {
     }
 
     private func logOutcome(_ tx: Transaction, reading: Reading, reason: String) {
-        let expected = tx.previous.visible.union(tx.started.visible)
+        let expected = tx.previous.visible.union(tx.residual?.started.visible ?? tx.started.visible)
         let outcome = MergeOutcome(expected: expected, current: reading.snapshot)
         log.write("Merge outcome reason=\(reason) expected=\(expected.sorted()) missing=\(outcome.missing.sorted()) unexpected=\(outcome.unexpected.sorted()) stillInStrip=\(outcome.stillInStrip.sorted()) blockedGroups=\(outcome.blockedGroups.map { $0.sorted() }) \(reading.diagnostics)")
     }
@@ -205,7 +218,9 @@ final class Engine {
             let allowed = Set(plan?.originalWindows.values.map(\.pid) ?? [])
                 .union(plan.map { [$0.destination.pid] } ?? [])
             let observed = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            if !mac.axObservationSafe() || ProcessInfo.processInfo.systemUptime >= tx.deadline ||
+            let authorization = mac.activeAXObservation()
+            if authorization == nil || authorization != tx.axObservationIdentity ||
+                ProcessInfo.processInfo.systemUptime >= tx.deadline ||
                 current.space != tx.started.space || observed.map({ !allowed.contains($0) }) != false {
                 logOutcome(tx, reading: reading, reason: "axInputForegroundSpaceCancellationOrDeadline")
                 reset()
@@ -440,6 +455,21 @@ final class Engine {
             let viaDrag = mode.usesDrag && tx.fallbackReason == "posted"
             let requiresRestoration = tx.axAcceptedAt != nil || viaDrag
             let partialMembership = !tx.pending.isSubset(of: current.visible)
+            let preserving = tx.residual.flatMap {
+                $0.original.subset($0.verified, expectedVisible: current.visible)
+            }
+            if let chain = tx.residual {
+                guard preserving != nil, viaAX,
+                      chain.generation == generation, mac.activeAXObservation() == chain.observation,
+                      ResidualAXPolicy.consistent(original: chain.original.plan, started: chain.started,
+                          current: current, verified: chain.verified.union(restored)) else {
+                    logOutcome(tx, reading: reading, reason: "residualScopeChanged")
+                    reset()
+                    report("Residual AX recovery stopped — original scope changed")
+                    return
+                }
+            }
+            let absoluteDeadline = tx.residual.map { $0.inputBoundary + ResidualAXPolicy.verificationAge } ?? .infinity
             let scope = tx.dragRestoration.flatMap {
                 RecoveryRestorationScope.select(original: $0.plan, started: tx.started, current: current)
             }
@@ -450,7 +480,8 @@ final class Engine {
                           "scope=\(scope.plan.group.sorted()) missingFromScope=\(scope.missing.sorted()) " +
                           "partialMembership=\(scope.isPartial)")
                 restorationResult = mac.restoreAfterDrag(context, current: reading, postedAt: postedAt,
-                                                         viaAX: viaAX, log: log.write)
+                                                         viaAX: viaAX, preserving: preserving,
+                                                         absoluteDeadline: absoluteDeadline, log: log.write)
                 guard let refreshed = mac.read() else {
                     if let result = restorationResult {
                         log.write("Drag restoration provisional group=\(scope.plan.group.sorted()) \(result.diagnostics.replacingOccurrences(of: " complete=", with: " scopeComplete="))")
@@ -474,7 +505,7 @@ final class Engine {
                 // Do not claim settled success if the final outcome reading
                 // contradicts the verifier, or continue recovery from stale data.
                 if let result = restorationResult, !result.restoredWindows.isEmpty || result.focusRestored {
-                    if !mac.finalRestorationStillMatches(context, result: result, reading: refreshed, postedAt: postedAt, viaAX: viaAX) {
+                    if !mac.finalRestorationStillMatches(context, result: result, reading: refreshed, postedAt: postedAt, viaAX: viaAX, preserving: preserving, absoluteDeadline: absoluteDeadline) {
                         log.write("Drag restoration provisional group=\(scope.plan.group.sorted()) \(result.diagnostics.replacingOccurrences(of: " complete=", with: " scopeComplete="))")
                         log.write("Drag restoration terminal reason=finalReadbackChanged complete=false \(refreshed.diagnostics)")
                         restorationResult = nil
@@ -485,6 +516,9 @@ final class Engine {
                         log.write("Partial restoration group=\(tx.pending.sorted()) scope=\(scope.plan.group.sorted()) " +
                                   "missing=\(scope.missing.sorted()) membershipComplete=false complete=false route=\(viaAX ? "AX" : "drag") " +
                                   result.diagnostics.replacingOccurrences(of: " complete=", with: " scopeComplete="))
+                    } else if tx.residual != nil {
+                        log.write("Residual restoration group=\(tx.pending.sorted()) route=AX " +
+                                  result.diagnostics.replacingOccurrences(of: " complete=", with: " scopeComplete="))
                     } else {
                         log.write("Drag restoration group=\(tx.pending.sorted()) route=\(viaAX ? "AX" : "drag") \(result.diagnostics)")
                     }
@@ -492,20 +526,62 @@ final class Engine {
             } else if requiresRestoration {
                 log.write("Drag restoration group=\(tx.pending.sorted()) result=unavailable reason=missingContextUnsafeMembershipOrRetiredObserver")
             }
-            // A split group is terminal for this transaction, even when
-            // the returned members and destination focus were repaired.
-            // Never automatically drag or AX-add its residual thumbnail.
-            if partialMembership {
+            // Only an uninterrupted AX route may continue a split group.
+            // Drag and diagnostic routes remain terminal on partial membership.
+            if !mode.recoveryStrategy.isOneShot, viaAX, restorationResult?.complete == true,
+               restorationResult?.restoredWindows == restored,
+               let originalContext = tx.residual?.original ?? tx.dragRestoration,
+               (partialMembership || tx.residual != nil),
+               let observation = tx.axObservationIdentity,
+               mac.activeAXObservation() == observation {
+                var chain = tx.residual ?? ResidualAXChain(original: originalContext,
+                    started: tx.started, observation: observation, generation: generation, verified: [])
+                chain.verified.formUnion(restorationResult?.restoredWindows ?? [])
+                let safe = chain.observation == observation && chain.generation == generation &&
+                    mac.canContinue() && mac.axObservationSafe()
+                let consistent = ResidualAXPolicy.consistent(original: chain.original.plan,
+                    started: chain.started, current: progressReading.snapshot, verified: chain.verified)
+                if safe, consistent, chain.verified == chain.original.plan.group,
+                   ProcessInfo.processInfo.systemUptime - chain.inputBoundary <= ResidualAXPolicy.verificationAge {
+                    transaction = nil
+                    baseline = progressReading.snapshot
+                    baselineReading = progressReading
+                    let outcome = MergeOutcome(expected: tx.previous.visible.union(chain.started.visible),
+                                               current: progressReading.snapshot)
+                    log.write("Residual AX terminal verifiedWindows=\(chain.verified.sorted()) " +
+                              "membershipComplete=\(outcome.verified) complete=\(outcome.verified) " +
+                              "focusRestored=true attempts=\(tx.attempted.count) noFurtherMutation=true")
+                    logOutcome(tx, reading: progressReading,
+                               reason: outcome.verified ? "residualAXVerified" : "residualAXOriginalGroupVerified")
+                    report(outcome.verified ? "Merge verified — residual AX geometry and focus restored" :
+                           "Original group restored — other windows remain missing")
+                    return
+                }
+                if let next = ResidualAXPolicy.next(original: chain.original.plan, started: chain.started,
+                    current: progressReading.snapshot, verified: chain.verified, attempted: tx.attempted,
+                    now: ProcessInfo.processInfo.systemUptime, inputBoundary: chain.inputBoundary, safe: safe) {
+                    requestResidual(next, tx: tx, chain: chain, reading: progressReading)
+                    return
+                }
+                log.write("Residual AX stopped verifiedWindows=\(chain.verified.sorted()) " +
+                          "missing=\(chain.original.plan.group.subtracting(chain.verified).sorted()) " +
+                          "complete=false noFurtherMutation=true reason=scopeBudgetOrSafety")
+            }
+            if partialMembership || tx.residual != nil {
                 transaction = nil
                 baseline = progressReading.snapshot
                 baselineReading = progressReading
-                let reason = mode.recoveryStrategy.isOneShot ? "dragDiagnosticPartial" : "partialMembership"
-                log.write("Partial recovery terminal missing=\(tx.pending.subtracting(progressReading.snapshot.visible).sorted()) " +
+                let reason = mode.recoveryStrategy.isOneShot ? "dragDiagnosticPartial" :
+                    tx.residual != nil ? "residualAXIncomplete" : "partialMembership"
+                let originalGroup = tx.residual?.original.plan.group ?? tx.pending
+                log.write("Partial recovery terminal missing=\(originalGroup.subtracting(progressReading.snapshot.visible).sorted()) " +
                           "scopeComplete=\(restorationResult?.complete == true) complete=false noFurtherMutation=true")
                 logOutcome(tx, reading: progressReading, reason: reason)
-                report(restorationResult?.complete == true
-                       ? "Partial recovery — returned windows repaired; missing windows remain"
-                       : "Partial recovery — missing windows; restoration incomplete")
+                report(tx.residual != nil
+                       ? "Residual AX recovery incomplete — inspect logs"
+                       : restorationResult?.complete == true
+                           ? "Partial recovery — returned windows repaired; missing windows remain"
+                           : "Partial recovery — missing windows; restoration incomplete")
                 return
             }
             if mode.recoveryStrategy.isOneShot {
@@ -623,6 +699,51 @@ final class Engine {
                "Drag diagnostic armed — awaiting destination foreground")
     }
 
+    private func requestResidual(_ group: Set<WindowID>, tx: Transaction,
+                                 chain: ResidualAXChain, reading: Reading) {
+        // No beginAXObservation, no recapture, no synthetic fallback.
+        let snapshot = reading.snapshot
+        func stop(_ reason: String) {
+            log.write("Residual AX refused group=\(group.sorted()) reason=\(reason) complete=false noFurtherMutation=true")
+            let final = mac.read()
+            if let final { logOutcome(tx, reading: final, reason: "residualAXIncomplete") }
+            else { log.write("Residual AX terminal reason=finalStageReadUnavailable complete=false") }
+            reset()
+            baseline = final?.snapshot
+            baselineReading = final
+            report("Residual AX recovery stopped — \(reason)")
+        }
+        guard !mode.recoveryStrategy.isOneShot, mode.preserves,
+              cancellation.permits(chain.generation), appliedGeneration == chain.generation,
+              mac.activeAXObservation() == chain.observation,
+              ResidualAXPolicy.next(original: chain.original.plan, started: chain.started,
+                current: snapshot, verified: chain.verified, attempted: tx.attempted,
+                now: ProcessInfo.processInfo.systemUptime, inputBoundary: chain.inputBoundary,
+                safe: mac.canContinue()) == group,
+              let context = chain.original.subset(group, expectedVisible: snapshot.visible.union(group)),
+              let preserving = chain.original.subset(chain.verified, expectedVisible: snapshot.visible)
+        else { stop("scopeBudgetOrSafety"); return }
+        log.write("Residual AX request group=\(group.sorted()) originalGroup=\(chain.original.plan.group.sorted()) " +
+                  "verified=\(chain.verified.sorted()) attempt=\(tx.attempted.count + 1) " +
+                  "inputBoundaryUptime=\(chain.inputBoundary) generation=\(chain.generation) observerID=\(chain.observation.observer) fallback=disabled")
+        let result = mac.add(group, expected: snapshot, context: context, preserving: preserving,
+                             originalObservation: chain.observation)
+        guard result == .success else {
+            stop("AXActionRefusedOrFailed:\(result.map { String($0.rawValue) } ?? "preflight")")
+            return
+        }
+        let acceptedAt = ProcessInfo.processInfo.systemUptime
+        transaction = Transaction(previous: tx.previous, pending: group, started: snapshot,
+            deadline: min(acceptedAt + 4, chain.inputBoundary + ResidualAXPolicy.verificationAge),
+            foreground: nil, fallback: nil, fallbackReason: "residualAXOnly",
+            attempted: tx.attempted.union([group]), previousReading: tx.previousReading,
+            dragRestoration: context, axAcceptedAt: acceptedAt, residual: chain,
+            axObservationIdentity: chain.observation)
+        log.write("Residual AX accepted group=\(group.sorted()) awaitingVerification=true")
+        stabilizer.reset()
+        report("Residual AX requested — verifying")
+    }
+
     private func request(_ group: Set<WindowID>, previous: Snapshot, previousReading: Reading?,
                          reading: Reading, attempted: Set<Set<WindowID>> = [],
                          continuingSince: TimeInterval? = nil) {
@@ -689,7 +810,13 @@ final class Engine {
         else { refuse("inputOrCancellationDuringCapture"); return }
         let plan = context.plan
         log.write("AX restoration plan captured group=\(plan.group.sorted()) originalFrames=\(plan.originalWindows.mapValues { [$0.frame.x, $0.frame.y, $0.frame.width, $0.frame.height] }) destination=\(plan.destination.id):pid=\(plan.destination.pid) observer=active")
-        let result = mac.add(group, expected: snapshot, context: context)
+        guard let observation = mac.activeAXObservation() else {
+            refuse("observerChangedBeforeAXAction")
+            return
+        }
+        log.write("AX original authorization group=\(group.sorted()) inputBoundaryUptime=\(observation.inputBoundary) " +
+                  "generation=\(appliedGeneration) observerID=\(observation.observer)")
+        let result = mac.add(group, expected: snapshot, context: context, originalObservation: observation)
         guard result == .success else {
             transaction = nil; baseline = nil; stabilizer.reset()
             cooldownUntil = ProcessInfo.processInfo.systemUptime + 1
@@ -705,7 +832,8 @@ final class Engine {
                                   fallback: armed ? ShiftFallback(now: acceptedAt) : nil,
                                   fallbackReason: reason, attempted: attempted.union([group]),
                                   previousReading: previousReading,
-                                  dragRestoration: context, axAcceptedAt: acceptedAt)
+                                  dragRestoration: context, axAcceptedAt: acceptedAt,
+                                  axObservationIdentity: observation)
         log.write("AXAddToStage accepted group=\(group.sorted()); awaiting verification")
         log.write("Fallback setup mode=\(mode.rawValue) reason=\(reason) initialPID=\(String(describing: foreground?.initialPID)) owners=\(owners.sorted()) group=\(group.sorted())")
         stabilizer.reset()

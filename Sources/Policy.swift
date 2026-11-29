@@ -174,6 +174,57 @@ struct RecoveryRestorationScope {
     }
 }
 
+// Residual AX recovery is limited to descendants of the first exact group.
+// The original expectation and already verified members never shrink.
+enum ResidualAXPolicy {
+    static let requestLimit = 4
+    static let requestAge: TimeInterval = 6
+    static let verificationAge: TimeInterval = 10
+
+    static func consistent(original: DragRestorationPlan, started: Snapshot,
+                           current: Snapshot, verified: Set<WindowID>) -> Bool {
+        guard DragRestorationPolicy.isValid(original),
+              started.space == original.space, current.space == original.space,
+              started.groups.contains(original.group),
+              started.visible.isDisjoint(with: original.group),
+              original.expectedVisible == started.visible.union(original.group),
+              verified.isSubset(of: original.group),
+              current.visible == started.visible.union(verified) else { return false }
+        let missing = original.group.subtracting(verified)
+        let unrelated = started.groups.subtracting([original.group])
+        var residual = Set<Set<WindowID>>()
+        var seen = Set<WindowID>()
+        for group in current.groups {
+            guard !group.isEmpty, group.isDisjoint(with: current.visible),
+                  seen.isDisjoint(with: group) else { return false }
+            seen.formUnion(group)
+            if !group.isDisjoint(with: original.group) {
+                guard group.isSubset(of: missing) else { return false }
+                residual.insert(group)
+            }
+        }
+        return current.groups.subtracting(residual) == unrelated &&
+            residual.reduce(into: Set<WindowID>()) { $0.formUnion($1) } == missing
+    }
+
+    static func next(original: DragRestorationPlan, started: Snapshot,
+                     current: Snapshot, verified: Set<WindowID>,
+                     attempted: Set<Set<WindowID>>, now: TimeInterval,
+                     inputBoundary: TimeInterval, safe: Bool) -> Set<WindowID>? {
+        guard safe, now.isFinite, inputBoundary.isFinite, now >= inputBoundary,
+              now - inputBoundary < requestAge,
+              !verified.isEmpty, verified != original.group,
+              attempted.contains(original.group), attempted.count < requestLimit,
+              consistent(original: original, started: started, current: current,
+                         verified: verified) else { return nil }
+        let missing = original.group.subtracting(verified)
+        let candidates = current.groups.filter {
+            !$0.isEmpty && $0.isSubset(of: missing) && !attempted.contains($0)
+        }
+        return candidates.min { $0.sorted().lexicographicallyPrecedes($1.sorted()) }
+    }
+}
+
 // Read-only settling verifier. AX success is a prerequisite, not evidence
 // that CGWindow geometry has caught up. Require two consecutive observations
 // within the existing per-component tolerance; a mismatch clears the streak.
