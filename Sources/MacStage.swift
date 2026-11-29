@@ -23,7 +23,7 @@ final class StageManagerLogProbe {
         let output = Pipe()
         child.executableURL = URL(fileURLWithPath: "/usr/bin/log")
         child.arguments = [
-            "stream", "--style", "json", "--level", "debug",
+            "stream", "--style", "ndjson", "--level", "info",
             "--predicate",
             "subsystem == \"com.apple.windowmanagement\" AND eventMessage CONTAINS \"Stage windows did change\""
         ]

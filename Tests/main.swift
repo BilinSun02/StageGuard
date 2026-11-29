@@ -596,7 +596,7 @@ check(StageEvidencePolicy.relation(.spaces([]), desktopOne) == .emptyAmbiguous,
 check(StageEvidencePolicy.stageGroupContinuity == "unproven",
       "desktop Space co-membership never establishes Stage Manager group continuity")
 
-let stageLogLine = #"{"timestamp":"2026-11-29 20:00:00.000","processIdentifier":321,"category":"Stage","subsystem":"com.apple.windowmanagement","eventMessage":"Stage windows did change: <private> -> <private>"}"#
+let stageLogLine = #"{"timestamp":"2026-11-29 20:00:00.000","processID":321,"category":"Stage","subsystem":"com.apple.windowmanagement","eventMessage":"Stage windows did change: <private> -> <private>"}"#
 let stageLogEvent = StageManagerLogPolicy.parse(stageLogLine)
 check(stageLogEvent?.timestamp == "2026-11-29 20:00:00.000" &&
       stageLogEvent?.processID == 321 && stageLogEvent?.category == "Stage" &&

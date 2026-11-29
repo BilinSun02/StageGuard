@@ -1037,7 +1037,7 @@ enum StageManagerLogPolicy {
               object["subsystem"] as? String == "com.apple.windowmanagement",
               let message = object["eventMessage"] as? String,
               message.contains(marker) else { return nil }
-        let processID = (object["processIdentifier"] as? NSNumber)?.intValue
+        let processID = ((object["processID"] as? NSNumber) ?? (object["processIdentifier"] as? NSNumber))?.intValue
         return StageManagerLogEvent(
             timestamp: object["timestamp"] as? String ?? "unknown",
             processID: processID,
