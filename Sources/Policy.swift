@@ -277,8 +277,8 @@ struct DragSubmissionTrace {
     }
 }
 
-// Bounded mouse-only receipt evidence. Never retain metadata for untagged
-// input, even if it appears to originate from this process.
+// Bounded input-activity evidence. Retain full metadata only for tagged left-drag events;
+// untagged mouse, keyboard and scroll activity contributes counters only.
 struct DragReceiptTrace {
     struct Sample: Equatable {
         let type: UInt32
@@ -302,6 +302,12 @@ struct DragReceiptTrace {
     private(set) var disabledCount = 0
 
     mutating func noteDisabled() { disabledCount += 1 }
+
+    // Count non-left-mouse input activity without retaining key, scroll or pointer metadata.
+    mutating func noteUnmatchedInput(sourcePID: Int64) {
+        untaggedCount += 1
+        if sourcePID == ownPID { ownUntaggedCount += 1 }
+    }
 
     mutating func observe(tag observedTag: Int64, sourcePID: Int64, sample: () -> Sample) {
         guard observedTag == tag else {

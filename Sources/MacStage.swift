@@ -21,6 +21,14 @@ struct DragRestorationContext {
     let destinationElement: AXUIElement
 }
 
+struct DragMouseProbeSummary {
+    let diagnostics: String
+    let taggedCount: Int
+    let untaggedCount: Int
+    let disabledCount: Int
+    let overflow: Int
+}
+
 struct DragRestorationResult {
     let restoredWindows: Set<WindowID>
     let failedWindows: Set<WindowID>
@@ -95,7 +103,12 @@ private final class DragMouseProbe {
 
     func start() -> String {
         guard CGPreflightListenEventAccess() else { return "listenPermissionRequired" }
-        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        let types: [CGEventType] = [
+            .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+            .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+            .otherMouseDown, .otherMouseDragged, .otherMouseUp, .mouseMoved,
+            .tabletPointer, .tabletProximity, .keyDown, .keyUp, .flagsChanged, .scrollWheel
+        ]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap,
                                           place: .tailAppendEventTap, options: .listenOnly,
@@ -125,22 +138,25 @@ private final class DragMouseProbe {
             trace.noteDisabled()
             return
         }
-        guard type == .leftMouseDown || type == .leftMouseDragged || type == .leftMouseUp else { return }
-        let observedTag = event.getIntegerValueField(.eventSourceUserData)
         let sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
-        trace.observe(tag: observedTag, sourcePID: sourcePID) {
-            DragReceiptTrace.Sample(type: type.rawValue, timestamp: event.timestamp,
-                                    receivedAt: ProcessInfo.processInfo.systemUptime,
-                                    number: event.getIntegerValueField(.mouseEventNumber),
-                                    x: Double(event.location.x), y: Double(event.location.y),
-                                    flags: event.flags.rawValue,
-                                    clickState: event.getIntegerValueField(.mouseEventClickState),
-                                    sourcePID: sourcePID,
-                                    targetPID: event.getIntegerValueField(.eventTargetUnixProcessID))
+        if type == .leftMouseDown || type == .leftMouseDragged || type == .leftMouseUp {
+            let observedTag = event.getIntegerValueField(.eventSourceUserData)
+            trace.observe(tag: observedTag, sourcePID: sourcePID) {
+                DragReceiptTrace.Sample(type: type.rawValue, timestamp: event.timestamp,
+                                        receivedAt: ProcessInfo.processInfo.systemUptime,
+                                        number: event.getIntegerValueField(.mouseEventNumber),
+                                        x: Double(event.location.x), y: Double(event.location.y),
+                                        flags: event.flags.rawValue,
+                                        clickState: event.getIntegerValueField(.mouseEventClickState),
+                                        sourcePID: sourcePID,
+                                        targetPID: event.getIntegerValueField(.eventTargetUnixProcessID))
+            }
+        } else {
+            trace.noteUnmatchedInput(sourcePID: sourcePID)
         }
     }
 
-    func stop() -> String {
+    func stop() -> DragMouseProbeSummary {
         let enabledAtStop = tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
@@ -151,7 +167,10 @@ private final class DragMouseProbe {
         }
         tap = nil
         runLoopSource = nil
-        return "observer=annotatedSession listenOnly=true enabledAtStop=\(enabledAtStop) " + trace.diagnostics
+        let diagnostics = "observer=annotatedSession listenOnly=true enabledAtStop=\(enabledAtStop) " + trace.diagnostics
+        return DragMouseProbeSummary(diagnostics: diagnostics, taggedCount: trace.samples.count,
+                                     untaggedCount: trace.untaggedCount,
+                                     disabledCount: trace.disabledCount, overflow: trace.overflow)
     }
 }
 
@@ -162,6 +181,7 @@ final class MacStage {
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     // Accessed only by the engine's serial queue.
     private var dragNumbers = DragEventNumberAllocator()
+    private var lastDragProbeClean = false
 
     func stageManagerEnabled() -> Bool {
         // Synchronize before checking so Control Center changes are reflected.
@@ -405,7 +425,7 @@ final class MacStage {
             .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
             .rightMouseDown, .rightMouseUp, .rightMouseDragged,
             .otherMouseDown, .otherMouseUp, .otherMouseDragged,
-            .keyDown, .keyUp, .flagsChanged, .scrollWheel
+            .tabletPointer, .tabletProximity, .keyDown, .keyUp, .flagsChanged, .scrollWheel
         ]
         return types.allSatisfy {
             CGEventSource.secondsSinceLastEventType(input, eventType: $0) >= elapsed
@@ -421,16 +441,31 @@ final class MacStage {
         let failedAll = plan.group
         let foregroundPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let now = ProcessInfo.processInfo.systemUptime
-        let idle = inputIsIdle() && noInputSince(postedAt)
-        guard DragRestorationPolicy.canRestore(plan, current: current.snapshot,
+        let inputSafe = inputIsIdle() && noInputSince(postedAt)
+        let observerSafe = lastDragProbeClean
+        let policySafe = DragRestorationPolicy.canRestore(plan, current: current.snapshot,
                   foregroundPID: foregroundPID, now: now, postedAt: postedAt,
-                  maxAge: 3, inputIdle: idle),
-              stageManagerEnabled(), displayCount() == 1,
-              spaces.current() == plan.space,
-              let fresh = read(), fresh.snapshot.space == plan.space,
+                  maxAge: 3, inputIdle: inputSafe && observerSafe)
+        let managerSafe = stageManagerEnabled()
+        let displaySafe = displayCount() == 1
+        let spaceSafe = spaces.current() == plan.space
+        let fresh = read()
+        guard policySafe, managerSafe, displaySafe, spaceSafe,
+              let fresh, fresh.snapshot.space == plan.space,
               fresh.snapshot.visible == plan.expectedVisible else {
+            let failures = [
+                policySafe ? nil : "policyForegroundDeadlineOrInput",
+                inputSafe ? nil : "inputNotIdleOrChangedSincePost",
+                observerSafe ? nil : "receiptObserverNotClean",
+                managerSafe ? nil : "stageManagerOff",
+                displaySafe ? nil : "displayCount",
+                spaceSafe ? nil : "spaceChanged",
+                fresh == nil ? "stageReadUnavailable" : nil,
+                fresh?.snapshot.space == plan.space ? nil : "freshSpaceChanged",
+                fresh?.snapshot.visible == plan.expectedVisible ? nil : "membershipChanged"
+            ].compactMap { $0 }.joined(separator: ",")
             return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
-                                         focusRestored: false, reason: "preflightRefused")
+                                         focusRestored: false, reason: "preflightRefused:\(failures)")
         }
 
         let currentByID = Dictionary(uniqueKeysWithValues: fresh.windows.map { ($0.id, $0) })
@@ -506,7 +541,8 @@ final class MacStage {
         guard let afterGeometry = read(), afterGeometry.snapshot.space == plan.space,
               afterGeometry.snapshot.visible == plan.expectedVisible else {
             return DragRestorationResult(restoredWindows: restored, failedWindows: failed.union(plan.group.subtracting(restored)),
-                                         focusRestored: false, reason: "stageChangedAfterGeometry")
+                                         focusRestored: false, reason: "stageChangedAfterGeometry",
+                                         windowDetails: windowDetails)
         }
         let afterByID = Dictionary(uniqueKeysWithValues: afterGeometry.windows.map { ($0.id, $0) })
         for id in plan.group {
@@ -516,7 +552,10 @@ final class MacStage {
                   WindowFrame(window.frame).approximatelyMatches(original.frame, tolerance: 2) else {
                 restored.remove(id)
                 failed.insert(id)
+                windowDetails[id] = (windowDetails[id] ?? "AXReadback=verified") + " cgReadback=mismatch"
+                continue
             }
+            windowDetails[id] = (windowDetails[id] ?? "AXReadback=verified") + " cgReadback=verified"
         }
 
         var focusRestored = false
@@ -671,15 +710,20 @@ final class MacStage {
             // must never be interpreted as evidence that events were lost.
             let probe = DragMouseProbe(ownPID: ownPID)
             let probeStatus = DispatchQueue.main.sync { probe.start() }
+            lastDragProbeClean = false
             var dragSubmitted = false
             defer {
                 if probeStatus == "active" {
                     // Brief bounded drain after mouse-up, never while held.
                     if dragSubmitted { Thread.sleep(forTimeInterval: 0.25) }
                     let summary = DispatchQueue.main.sync { probe.stop() }
-                    log("Drag receipt group=\(ids.sorted()) status=active submitted=\(dragSubmitted) " + summary)
+                    lastDragProbeClean = dragSubmitted && summary.taggedCount > 0 &&
+                        summary.untaggedCount == 0 && summary.disabledCount == 0 && summary.overflow == 0
+                    log("Drag receipt group=\(ids.sorted()) status=active submitted=\(dragSubmitted) " +
+                        "restorationObserverClean=\(lastDragProbeClean) " + summary.diagnostics)
                 } else {
-                    log("Drag receipt group=\(ids.sorted()) status=\(probeStatus) submitted=\(dragSubmitted)")
+                    lastDragProbeClean = false
+                    log("Drag receipt group=\(ids.sorted()) status=\(probeStatus) submitted=\(dragSubmitted) restorationObserverClean=false")
                 }
             }
             // Repeat both hit tests immediately before generating events.

@@ -278,6 +278,11 @@ check(duplicateUpReceipt.sequenceStatus == .duplicateMouseUp &&
       "one extra tagged mouse-up is classified separately and never called a complete drag")
 check(duplicateUpReceipt.adjacentExactDuplicateCount == 1,
       "receipt diagnostics identify an exact adjacent duplicate payload independent of receipt timing")
+var activityReceipt = DragReceiptTrace(tag: 7, ownPID: 42)
+activityReceipt.noteUnmatchedInput(sourcePID: 42)
+check(activityReceipt.untaggedCount == 1 && activityReceipt.ownUntaggedCount == 1 &&
+      activityReceipt.samples.isEmpty,
+      "non-left-mouse input is counted without retaining event metadata")
 check(receipt.samples.allSatisfy { $0.timestamp == 100 && $0.number == 7 }, "receipt retains actual tagged timestamp and number")
 receipt.noteDisabled()
 check(!receipt.completeSequence && receipt.disabledCount == 1, "disabled tap invalidates complete sequence")
