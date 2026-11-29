@@ -202,7 +202,9 @@ final class Engine {
             if value == .stageEvidenceDiagnostic {
                 let probeStatus = self.stageManagerLogProbe.start { [weak self] event in
                     self?.queue.async {
-                        guard let self, self.mode == .stageEvidenceDiagnostic else { return }
+                        guard let self, self.mode == .stageEvidenceDiagnostic,
+                              self.appliedGeneration == generation,
+                              self.cancellation.permits(generation) else { return }
                         self.log.write("Stage evidence UnifiedLog timestamp=\(event.timestamp) " +
                             "processID=\(String(describing: event.processID)) category=\(String(describing: event.category)) " +
                             "payloadRedacted=\(event.payloadRedacted) marker=StageWindowsDidChange " +
@@ -766,7 +768,6 @@ final class Engine {
             baselineReading = reading
             log.write("baseline space=\(current.space) visible=\(current.visible.sorted()) groups=\(current.groups.map { $0.sorted() }) \(reading.diagnostics)")
             let status = mode == .observe ? "Observing — no window changes" :
-                mode == .stageEvidenceDiagnostic ? "Stage evidence armed — read-only" :
                 mode.isDragDiagnostic ? "Drag diagnostic armed — awaiting a stage transition" :
                 "Preserving existing windows"
             report(status)
