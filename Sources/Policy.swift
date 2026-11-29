@@ -137,6 +137,43 @@ enum DragRestorationPolicy {
 }
 
 
+// Scope restoration to proven returned members without changing the
+// original transaction's membership expectation.
+struct RecoveryRestorationScope {
+    let plan: DragRestorationPlan
+    let missing: Set<WindowID>
+
+    var isPartial: Bool { !missing.isEmpty }
+
+    static func select(original: DragRestorationPlan, started: Snapshot,
+                       current: Snapshot) -> RecoveryRestorationScope? {
+        guard DragRestorationPolicy.isValid(original),
+              started.space == original.space, current.space == original.space,
+              started.groups.contains(original.group),
+              started.visible.isDisjoint(with: original.group),
+              original.expectedVisible == started.visible.union(original.group),
+              started.visible.isSubset(of: current.visible),
+              current.visible.isSubset(of: original.expectedVisible) else { return nil }
+        let returned = original.group.intersection(current.visible)
+        let missing = original.group.subtracting(returned)
+        guard !returned.isEmpty else { return nil }
+        var seen = Set<WindowID>()
+        for group in current.groups {
+            guard !group.isEmpty, group.isDisjoint(with: current.visible),
+                  seen.isDisjoint(with: group) else { return nil }
+            seen.formUnion(group)
+            if !group.isDisjoint(with: missing) && !group.isSubset(of: missing) { return nil }
+        }
+        guard missing.isSubset(of: seen) else { return nil }
+        let scoped = DragRestorationPlan(space: original.space, group: returned,
+            expectedVisible: current.visible,
+            originalWindows: original.originalWindows.filter { returned.contains($0.key) },
+            destination: original.destination)
+        guard DragRestorationPolicy.isValid(scoped) else { return nil }
+        return RecoveryRestorationScope(plan: scoped, missing: missing)
+    }
+}
+
 // Read-only settling verifier. AX success is a prerequisite, not evidence
 // that CGWindow geometry has caught up. Require two consecutive observations
 // within the existing per-component tolerance; a mismatch clears the streak.
@@ -316,6 +353,44 @@ struct ForegroundGate {
     var pinnedPID: Int32? {
         if case .pinned(let pid) = state { return pid }
         return nil
+    }
+}
+
+// Allow a known old owner to lag behind membership, never an unrelated
+// foreground. Require two fresh readings agreeing with live foreground.
+struct AXDestinationWait {
+    enum Status: Equatable {
+        case waiting, ready(Int32), cancelled, expired
+    }
+    let deadline: TimeInterval
+    private var gate: ForegroundGate
+    private var streak = 0
+    private(set) var status: Status = .waiting
+
+    init(owners: Set<Int32>, previousOwners: Set<Int32>, initialPID: Int32?,
+         deadline: TimeInterval) {
+        self.deadline = deadline
+        gate = ForegroundGate(owners: owners, initialPID: initialPID)
+        if owners.isEmpty || !deadline.isFinite ||
+            (initialPID.map { !owners.contains($0) && !previousOwners.contains($0) } ?? false) {
+            status = .cancelled
+        }
+    }
+
+    mutating func observe(now: TimeInterval, safe: Bool, snapshotMatches: Bool,
+                          readingPID: Int32?, livePID: Int32?) {
+        guard status == .waiting else { return }
+        guard safe, snapshotMatches else { status = .cancelled; return }
+        guard now.isFinite, now < deadline else { status = .expired; return }
+        gate.observe(readingPID)
+        gate.observe(livePID)
+        guard gate.state != .cancelled else { status = .cancelled; return }
+        guard let pid = gate.pinnedPID, readingPID == pid, livePID == pid else {
+            streak = 0
+            return
+        }
+        streak += 1
+        if streak >= 2 { status = .ready(pid) }
     }
 }
 

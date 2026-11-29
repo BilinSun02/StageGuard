@@ -85,6 +85,89 @@ check(AXWindowIdentityPolicy.uniqueIndex(id: 161, frame: identityFrame, candidat
 check(AXWindowIdentityPolicy.uniqueIndex(id: 161, frame: identityFrame, candidates: [wrongFrame, unnamed]) == nil,
       "numbered window with contradictory frame cannot fall back")
 
+
+let r2Terminal = WindowGeometry(id: 161, pid: 1505, frame: WindowFrame(CGRect(x: 137, y: 105, width: 664, height: 379)))
+let r2TextEdit = WindowGeometry(id: 452, pid: 4243, frame: WindowFrame(CGRect(x: 161, y: 56, width: 586, height: 488)))
+let r2Finder = WindowGeometry(id: 494, pid: 1392, frame: WindowFrame(CGRect(x: 161, y: 94, width: 863, height: 436)))
+let r2Plan = DragRestorationPlan(space: 1, group: [161, 452], expectedVisible: [161, 452, 494],
+    originalWindows: [161: r2Terminal, 452: r2TextEdit], destination: r2Finder)
+let r2Started = s([494], [[161, 452], [139]])
+let r2Partial = s([161, 494], [[452], [139]])
+func r2Scope(_ snapshot: Snapshot) -> RecoveryRestorationScope? {
+    RecoveryRestorationScope.select(original: r2Plan, started: r2Started, current: snapshot)
+}
+let r2Selected = r2Scope(r2Partial)
+check(r2Selected?.plan.group == [161] && r2Selected?.missing == [452] && r2Selected?.isPartial == true,
+      "R2 split thumbnail scopes repair to returned Terminal only")
+check(r2Selected?.plan.expectedVisible == [161, 494] && r2Selected?.plan.originalWindows == [161: r2Terminal] &&
+      r2Selected?.plan.destination == r2Finder, "scoped repair retains exact captured target and anchor")
+check(r2Plan.expectedVisible == [161, 452, 494] &&
+      MergeOutcome(expected: r2Plan.expectedVisible, current: r2Partial).missing == [452] &&
+      !MergeOutcome(expected: r2Plan.expectedVisible, current: r2Partial).verified,
+      "original membership expectation cannot be masked by a narrower repair scope")
+check(r2Scope(s([161, 452, 494], [[139]]))?.isPartial == false, "full recovery retains full scope")
+check(r2Scope(r2Started) == nil, "no returned window means no repair")
+check(r2Scope(s([161, 494], [[139]])) == nil, "missing window must be accounted for in strip")
+check(r2Scope(s([161, 494], [[452, 139]])) == nil, "mixed residual group refuses repair")
+check(r2Scope(s([161, 494], [[452], [452, 139]])) == nil, "overlapping strip refuses repair")
+check(r2Scope(s([161, 494], [[161, 452]])) == nil, "visible and strip overlap refuses repair")
+check(r2Scope(s([161, 494, 999], [[452]])) == nil, "unexpected visible window refuses repair")
+check(r2Scope(s([161], [[452], [494]])) == nil, "lost destination refuses repair")
+check(r2Scope(s([161, 494], [[452]], space: 2)) == nil, "different Space refuses repair")
+check(RecoveryRestorationScope.select(original: r2Plan, started: s([494], [[161], [452]]), current: r2Partial) == nil,
+      "original exact group must be present in start snapshot")
+if let scope = r2Selected {
+    check(DragRestorationPolicy.canRestore(scope.plan, current: r2Partial, foregroundPID: 1505,
+          now: 20.9, postedAt: 20, inputIdle: true), "returned member foreground permits scoped restoration")
+    check(!DragRestorationPolicy.canRestore(scope.plan, current: r2Partial, foregroundPID: 4243,
+          now: 20.9, postedAt: 20, inputIdle: true), "missing member foreground does not authorize scoped restoration")
+    check(!DragRestorationPolicy.canRestore(scope.plan, current: r2Partial, foregroundPID: 1505,
+          now: 20.9, postedAt: 20, inputIdle: false), "scoped restoration preserves input veto")
+    check(!DragRestorationPolicy.canRestore(scope.plan, current: r2Partial, foregroundPID: 1505,
+          now: 23.1, postedAt: 20, inputIdle: true), "scoped restoration preserves mutation deadline")
+    check(!DragRestorationPolicy.canRestore(scope.plan, current: s([161, 452, 494]), foregroundPID: 1505,
+          now: 20.9, postedAt: 20, inputIdle: true), "late membership change invalidates repair scope")
+} else { fatalError("missing R2 scope") }
+
+
+func axWait(initial: Int32? = 1505) -> AXDestinationWait {
+    AXDestinationWait(owners: [1392], previousOwners: [1505], initialPID: initial, deadline: 12)
+}
+var axLag = axWait()
+axLag.observe(now: 10, safe: true, snapshotMatches: true, readingPID: 1505, livePID: 1505)
+check(axLag.status == .waiting, "R1b stale known source foreground waits")
+axLag.observe(now: 10.1, safe: true, snapshotMatches: true, readingPID: 1505, livePID: 1392)
+check(axLag.status == .waiting, "mixed reading/live PID cannot establish stable destination")
+axLag.observe(now: 10.2, safe: true, snapshotMatches: true, readingPID: 1392, livePID: 1392)
+check(axLag.status == .waiting, "one fresh destination observation is insufficient")
+axLag.observe(now: 10.3, safe: true, snapshotMatches: true, readingPID: 1392, livePID: 1392)
+check(axLag.status == .ready(1392), "two fresh destination observations pin before AX capture")
+var axOther = axWait(initial: 999)
+check(axOther.status == .cancelled, "unrelated initial foreground is refused")
+axOther = axWait()
+axOther.observe(now: 10, safe: true, snapshotMatches: true, readingPID: 999, livePID: 1392)
+check(axOther.status == .cancelled, "unrelated foreground observed while waiting is refused")
+var axReverts = axWait()
+axReverts.observe(now: 10, safe: true, snapshotMatches: true, readingPID: 1392, livePID: 1392)
+axReverts.observe(now: 10.1, safe: true, snapshotMatches: true, readingPID: 1505, livePID: 1392)
+check(axReverts.status == .cancelled, "pinned foreground cannot revert to source")
+var axInterrupted = axWait()
+axInterrupted.observe(now: 10, safe: false, snapshotMatches: true, readingPID: 1392, livePID: 1392)
+check(axInterrupted.status == .cancelled, "input or cancellation vetoes foreground wait")
+axInterrupted.observe(now: 10.1, safe: true, snapshotMatches: true, readingPID: 1392, livePID: 1392)
+check(axInterrupted.status == .cancelled, "interrupted wait cannot rearm")
+var axChanged = axWait()
+axChanged.observe(now: 10, safe: true, snapshotMatches: false, readingPID: 1392, livePID: 1392)
+check(axChanged.status == .cancelled, "stage changes veto foreground wait")
+var axLate = axWait()
+axLate.observe(now: 12, safe: true, snapshotMatches: true, readingPID: 1392, livePID: 1392)
+check(axLate.status == .expired, "foreground wait deadline is fixed")
+var axAlready = axWait(initial: 1392)
+axAlready.observe(now: 10, safe: true, snapshotMatches: true, readingPID: 1392, livePID: 1392)
+check(axAlready.status == .waiting, "already foreground still needs fresh readings")
+axAlready.observe(now: 10.1, safe: true, snapshotMatches: true, readingPID: 1392, livePID: 1392)
+check(axAlready.status == .ready(1392), "already foreground becomes ready after two samples")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])

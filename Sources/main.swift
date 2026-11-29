@@ -49,6 +49,7 @@ struct Transaction {
     var dragPostedAt: TimeInterval? = nil
     var axAcceptedAt: TimeInterval? = nil
     var axObservationRetired = false
+    var diagnosticObservation = false
 }
 
 final class Engine {
@@ -169,6 +170,19 @@ final class Engine {
         guard let reading = mac.read() else { reset(); report("Stage data unavailable — no action taken"); return }
         let current = reading.snapshot
         guard mac.canContinue() else { reset(); return }
+        if let tx = transaction, tx.diagnosticObservation, !tx.axObservationRetired {
+            if current != tx.started || !mac.axObservationSafe() ||
+                ProcessInfo.processInfo.systemUptime >= tx.deadline {
+                log.write("Drag diagnostic pending veto group=\(tx.pending.sorted()) noInputPosted=true " +
+                          "snapshotChanged=\(current != tx.started) \(mac.quietObservationDiagnostics())")
+                logOutcome(tx, reading: reading, reason: "diagnosticPendingVeto")
+                reset()
+                baseline = current
+                baselineReading = reading
+                report("Drag diagnostic stopped — input, stage change or deadline")
+                return
+            }
+        }
         if let tx = transaction, tx.axAcceptedAt != nil, !tx.axObservationRetired {
             let plan = tx.dragRestoration?.plan
             let allowed = Set(plan?.originalWindows.values.map(\.pid) ?? [])
@@ -304,7 +318,7 @@ final class Engine {
                     // Retire AX observation before synthetic input, retaining
                     // its event-age boundary until the first actual post.
                     var inputBoundary: TimeInterval?
-                    if tx.axAcceptedAt != nil, !tx.axObservationRetired {
+                    if (tx.axAcceptedAt != nil || tx.diagnosticObservation), !tx.axObservationRetired {
                         guard let since = mac.retireAXObservation() else {
                             logOutcome(tx, reading: reading, reason: "axInputBeforeFallback")
                             reset()
@@ -384,14 +398,21 @@ final class Engine {
             let viaAX = tx.axAcceptedAt != nil && !tx.axObservationRetired
             let viaDrag = mode.usesDrag && tx.fallbackReason == "posted"
             let requiresRestoration = tx.axAcceptedAt != nil || viaDrag
-            if (viaAX || viaDrag), tx.pending.isSubset(of: current.visible),
-               let context = tx.dragRestoration, let postedAt = viaAX ? tx.axAcceptedAt : tx.dragPostedAt {
-                log.write("Restoration route=\(viaAX ? "AX" : "drag") group=\(tx.pending.sorted())")
+            let partialMembership = !tx.pending.isSubset(of: current.visible)
+            let scope = tx.dragRestoration.flatMap {
+                RecoveryRestorationScope.select(original: $0.plan, started: tx.started, current: current)
+            }
+            if (viaAX || viaDrag), let scope,
+               let context = tx.dragRestoration?.restricted(to: scope),
+               let postedAt = viaAX ? tx.axAcceptedAt : tx.dragPostedAt {
+                log.write("Restoration route=\(viaAX ? "AX" : "drag") group=\(tx.pending.sorted()) " +
+                          "scope=\(scope.plan.group.sorted()) missingFromScope=\(scope.missing.sorted()) " +
+                          "partialMembership=\(scope.isPartial)")
                 restorationResult = mac.restoreAfterDrag(context, current: reading, postedAt: postedAt,
                                                          viaAX: viaAX, log: log.write)
                 guard let refreshed = mac.read() else {
                     if let result = restorationResult {
-                        log.write("Drag restoration provisional group=\(tx.pending.sorted()) \(result.diagnostics)")
+                        log.write("Drag restoration provisional group=\(scope.plan.group.sorted()) \(result.diagnostics.replacingOccurrences(of: " complete=", with: " scopeComplete="))")
                     }
                     log.write("Drag restoration terminal reason=finalStageReadUnavailable")
                     reset()
@@ -400,8 +421,9 @@ final class Engine {
                 }
                 guard refreshed.snapshot == current else {
                     if let result = restorationResult {
-                        log.write("Drag restoration provisional group=\(tx.pending.sorted()) \(result.diagnostics)")
+                        log.write("Drag restoration provisional group=\(scope.plan.group.sorted()) \(result.diagnostics.replacingOccurrences(of: " complete=", with: " scopeComplete="))")
                     }
+                    log.write("Restoration terminal reason=stageChangedAfterRestoration complete=false noFurtherMutation=true")
                     logOutcome(tx, reading: refreshed, reason: "stageChangedAfterRestoration")
                     reset()
                     report("Drag ended — stage changed after restoration")
@@ -412,16 +434,38 @@ final class Engine {
                 // contradicts the verifier, or continue recovery from stale data.
                 if let result = restorationResult, !result.restoredWindows.isEmpty || result.focusRestored {
                     if !mac.finalRestorationStillMatches(context, result: result, reading: refreshed, postedAt: postedAt, viaAX: viaAX) {
-                        log.write("Drag restoration provisional group=\(tx.pending.sorted()) \(result.diagnostics)")
+                        log.write("Drag restoration provisional group=\(scope.plan.group.sorted()) \(result.diagnostics.replacingOccurrences(of: " complete=", with: " scopeComplete="))")
                         log.write("Drag restoration terminal reason=finalReadbackChanged complete=false \(refreshed.diagnostics)")
                         restorationResult = nil
                     }
                 }
                 if let result = restorationResult {
-                    log.write("Drag restoration group=\(tx.pending.sorted()) route=\(viaAX ? "AX" : "drag") \(result.diagnostics)")
+                    if scope.isPartial {
+                        log.write("Partial restoration group=\(tx.pending.sorted()) scope=\(scope.plan.group.sorted()) " +
+                                  "missing=\(scope.missing.sorted()) membershipComplete=false complete=false route=\(viaAX ? "AX" : "drag") " +
+                                  result.diagnostics.replacingOccurrences(of: " complete=", with: " scopeComplete="))
+                    } else {
+                        log.write("Drag restoration group=\(tx.pending.sorted()) route=\(viaAX ? "AX" : "drag") \(result.diagnostics)")
+                    }
                 }
             } else if requiresRestoration {
-                log.write("Drag restoration group=\(tx.pending.sorted()) result=unavailable reason=missingContextPartialMembershipOrRetiredObserver")
+                log.write("Drag restoration group=\(tx.pending.sorted()) result=unavailable reason=missingContextUnsafeMembershipOrRetiredObserver")
+            }
+            // A split group is terminal for this transaction, even when
+            // the returned members and destination focus were repaired.
+            // Never automatically drag or AX-add its residual thumbnail.
+            if partialMembership {
+                transaction = nil
+                baseline = progressReading.snapshot
+                baselineReading = progressReading
+                let reason = mode.recoveryStrategy.isOneShot ? "dragDiagnosticPartial" : "partialMembership"
+                log.write("Partial recovery terminal missing=\(tx.pending.subtracting(progressReading.snapshot.visible).sorted()) " +
+                          "scopeComplete=\(restorationResult?.complete == true) complete=false noFurtherMutation=true")
+                logOutcome(tx, reading: progressReading, reason: reason)
+                report(restorationResult?.complete == true
+                       ? "Partial recovery — returned windows repaired; missing windows remain"
+                       : "Partial recovery — missing windows; restoration incomplete")
+                return
             }
             if mode.recoveryStrategy.isOneShot {
                 transaction = nil
@@ -503,18 +547,27 @@ final class Engine {
         let owners = Set(reading.windows.map(\.pid))
         let initialPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let foreground = ForegroundGate(owners: owners, initialPID: initialPID)
-        let armed = foreground.state != .cancelled
+        let oldOwners = Set(previousReading?.windows.map(\.pid) ?? [])
+        guard foreground.state != .cancelled,
+              initialPID.map({ owners.contains($0) || oldOwners.contains($0) }) ?? true else {
+            log.write("Drag diagnostic refused reason=unrelatedForegroundOrNoDestinationOwners noInputPosted=true")
+            return
+        }
+        let observerStatus = mac.beginAXObservation()
+        guard observerStatus == "active", mac.axObservationSafe() else {
+            log.write("Drag diagnostic refused reason=pendingObserverUnavailableOrInterrupted observer=\(observerStatus) noInputPosted=true")
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
-        let reason = !armed ? "noDestinationOwners" :
-            foreground.pinnedPID == nil ? "waitingForDestinationForeground" : "scheduled"
+        let reason = foreground.pinnedPID == nil ? "waitingForDestinationForeground" : "scheduled"
         transaction = Transaction(previous: previous, pending: group, started: reading.snapshot,
                                   deadline: now + 8, foreground: foreground,
-                                  fallback: armed ? ShiftFallback(now: now) : nil,
+                                  fallback: ShiftFallback(now: now),
                                   fallbackReason: reason, attempted: [group],
-                                  previousReading: previousReading)
+                                  previousReading: previousReading, diagnosticObservation: true)
         log.write("Drag diagnostic setup strategy=dragOnly axAddToStage=skipped " +
                   "reason=\(reason) initialPID=\(String(describing: initialPID)) " +
-                  "owners=\(owners.sorted()) group=\(group.sorted()) delaySeconds=2 deadlineSeconds=8")
+                  "owners=\(owners.sorted()) group=\(group.sorted()) delaySeconds=2 deadlineSeconds=8 pendingObserver=active")
         stabilizer.reset()
         report("Drag diagnostic armed — awaiting destination foreground")
     }
@@ -528,10 +581,12 @@ final class Engine {
         // the already observed destination plus restored windows; native
         // grouping may have focused one of those restored windows.
         let owners = Set(reading.windows.map(\.pid))
-        let foreground = mode.usesGesture
-            ? ForegroundGate(owners: owners, initialPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
-            : nil
+        let initialPID = reading.foregroundPID
+        let previousOwners = Set(previousReading?.windows.map(\.pid) ?? [])
         let observerStatus = mac.beginAXObservation(continuingSince: continuingSince)
+        let waitDeadline = ProcessInfo.processInfo.systemUptime + 2
+        var wait = AXDestinationWait(owners: owners, previousOwners: previousOwners,
+                                     initialPID: initialPID, deadline: waitDeadline)
         func refuse(_ reason: String) {
             log.write("AX recovery refused group=\(group.sorted()) observer=\(observerStatus) reason=\(reason) noMutation=true \(reading.diagnostics)")
             reset()
@@ -540,10 +595,46 @@ final class Engine {
             report("AX recovery refused — \(reason)")
         }
         guard observerStatus == "active" else { refuse("observerUnavailable"); return }
+        log.write("AX foreground wait group=\(group.sorted()) initialPID=\(String(describing: initialPID)) " +
+                  "owners=\(owners.sorted()) previousOwners=\(previousOwners.sorted()) deadlineSeconds=2")
         guard mac.waitForAXIdle() else { refuse("inputBusyOrInterrupted"); return }
-        guard let context = mac.captureDragRestoration(group: group, previous: previousReading, current: reading)
+        var settledReading: Reading?
+        while wait.status == .waiting {
+            let before = ProcessInfo.processInfo.systemUptime
+            guard before < waitDeadline, mac.axObservationSafe(), mac.canContinue(),
+                  mac.stageManagerEnabled(), mac.displayCount() == 1 else {
+                refuse(before >= waitDeadline ? "destinationForegroundTimeout" : "foregroundWaitSafetyVeto")
+                return
+            }
+            guard let fresh = mac.read() else { refuse("foregroundWaitStageUnavailable"); return }
+            let live = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            wait.observe(now: ProcessInfo.processInfo.systemUptime,
+                         safe: mac.axObservationSafe() && mac.canContinue(),
+                         snapshotMatches: fresh.snapshot == snapshot &&
+                             fresh.windows.count == reading.windows.count &&
+                             fresh.windows.allSatisfy { window in
+                                 reading.windows.filter { $0.id == window.id && $0.pid == window.pid }.count == 1
+                             },
+                         readingPID: fresh.foregroundPID, livePID: live)
+            log.write("AX foreground sample group=\(group.sorted()) readingPID=\(String(describing: fresh.foregroundPID)) " +
+                      "livePID=\(String(describing: live)) state=\(wait.status) \(fresh.diagnostics)")
+            if case .ready = wait.status { settledReading = fresh }
+            if wait.status == .waiting {
+                Thread.sleep(forTimeInterval: min(0.10, max(0, waitDeadline - ProcessInfo.processInfo.systemUptime)))
+            }
+        }
+        guard case .ready(let pinnedPID) = wait.status, let settledReading,
+              mac.axObservationSafe(), mac.canContinue() else {
+            refuse(wait.status == .expired ? "destinationForegroundTimeout" : "destinationForegroundChanged")
+            return
+        }
+        log.write("AX foreground pinned group=\(group.sorted()) pid=\(pinnedPID)")
+        let foreground = mode.usesGesture ? ForegroundGate(owners: owners, initialPID: pinnedPID) : nil
+        guard let context = mac.captureDragRestoration(group: group, previous: previousReading, current: settledReading),
+              context.plan.destination.pid == pinnedPID
         else { refuse("restorationContextUnavailable"); return }
-        guard mac.axObservationSafe(), mac.canContinue()
+        guard mac.axObservationSafe(), mac.canContinue(),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pinnedPID
         else { refuse("inputOrCancellationDuringCapture"); return }
         let plan = context.plan
         log.write("AX restoration plan captured group=\(plan.group.sorted()) originalFrames=\(plan.originalWindows.mapValues { [$0.frame.x, $0.frame.y, $0.frame.width, $0.frame.height] }) destination=\(plan.destination.id):pid=\(plan.destination.pid) observer=active")

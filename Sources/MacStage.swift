@@ -19,6 +19,18 @@ struct DragRestorationContext {
     let plan: DragRestorationPlan
     let sourceElements: [WindowID: AXUIElement]
     let destinationElement: AXUIElement
+
+    func restricted(to scope: RecoveryRestorationScope) -> DragRestorationContext? {
+        let scoped = scope.plan
+        guard scoped.group.union(scope.missing) == plan.group,
+              scoped.group.isDisjoint(with: scope.missing),
+              scoped.originalWindows == plan.originalWindows.filter({ scoped.group.contains($0.key) }),
+              scoped.destination == plan.destination, scoped.space == plan.space else { return nil }
+        let elements = sourceElements.filter { scoped.group.contains($0.key) }
+        guard Set(elements.keys) == scoped.group else { return nil }
+        return DragRestorationContext(plan: scoped, sourceElements: elements,
+                                      destinationElement: destinationElement)
+    }
 }
 
 struct DragMouseProbeSummary {
@@ -162,6 +174,13 @@ private final class DragMouseProbe {
     }
 
     // Main run loop only. In AX mode no events are intentionally tagged.
+    func quietActivityDiagnostics() -> String {
+        let enabled = tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
+        return "observerEnabled=\(enabled) untaggedCount=\(trace.untaggedCount) " +
+            "taggedCount=\(trace.samples.count) disabledCount=\(trace.disabledCount) " +
+            "overflow=\(trace.overflow) vetoClean=\(veto.isClean)"
+    }
+
     func isQuietForAX() -> Bool {
         guard let tap, CGEvent.tapIsEnabled(tap: tap) else { return false }
         return veto.isClean && trace.samples.isEmpty && trace.untaggedCount == 0 &&
@@ -228,6 +247,12 @@ final class MacStage {
         }
         axObserver = nil
         axInputSince = nil
+    }
+
+    func quietObservationDiagnostics() -> String {
+        guard let observer = axObserver, let since = axInputSince else { return "observerUnavailable=true" }
+        return DispatchQueue.main.sync { observer.quietActivityDiagnostics() } +
+            " eventAgeClean=\(noInputSince(since)) cancellationClean=\(canContinue())"
     }
 
     func axObservationSafe() -> Bool {
