@@ -27,6 +27,7 @@ struct DragMouseProbeSummary {
     let untaggedCount: Int
     let disabledCount: Int
     let overflow: Int
+    let enabledAtStop: Bool
 }
 
 struct DragRestorationResult {
@@ -62,7 +63,7 @@ struct Reading {
 }
 
 enum StripClickResult: String {
-    case posted, stageChanged, inputBusy, thumbnailUnavailable, eventUnavailable, permissionRequired
+    case posted, stageChanged, inputBusy, thumbnailUnavailable, eventUnavailable, permissionRequired, cancelled
 }
 
 // Read-only private API. We never change a Space, window level, or system setting.
@@ -93,6 +94,7 @@ final class SpaceReader {
 // the engine queue only passes the immutable tag and receives a final summary.
 private final class DragMouseProbe {
     let tag = Int64.random(in: 1...Int64.max)
+    let veto = InputActivityVeto()
     private var trace: DragReceiptTrace
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -135,12 +137,14 @@ private final class DragMouseProbe {
 
     private func receive(_ type: CGEventType, _ event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            veto.interrupt()
             trace.noteDisabled()
             return
         }
         let sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
         if type == .leftMouseDown || type == .leftMouseDragged || type == .leftMouseUp {
             let observedTag = event.getIntegerValueField(.eventSourceUserData)
+            if observedTag != tag || sourcePID != Int64(ProcessInfo.processInfo.processIdentifier) { veto.interrupt() }
             trace.observe(tag: observedTag, sourcePID: sourcePID) {
                 DragReceiptTrace.Sample(type: type.rawValue, timestamp: event.timestamp,
                                         receivedAt: ProcessInfo.processInfo.systemUptime,
@@ -152,8 +156,16 @@ private final class DragMouseProbe {
                                         targetPID: event.getIntegerValueField(.eventTargetUnixProcessID))
             }
         } else {
+            veto.interrupt()
             trace.noteUnmatchedInput(sourcePID: sourcePID)
         }
+    }
+
+    // Main run loop only. In AX mode no events are intentionally tagged.
+    func isQuietForAX() -> Bool {
+        guard let tap, CGEvent.tapIsEnabled(tap: tap) else { return false }
+        return veto.isClean && trace.samples.isEmpty && trace.untaggedCount == 0 &&
+            trace.disabledCount == 0 && trace.overflow == 0
     }
 
     func stop() -> DragMouseProbeSummary {
@@ -170,7 +182,8 @@ private final class DragMouseProbe {
         let diagnostics = "observer=annotatedSession listenOnly=true enabledAtStop=\(enabledAtStop) " + trace.diagnostics
         return DragMouseProbeSummary(diagnostics: diagnostics, taggedCount: trace.samples.count,
                                      untaggedCount: trace.untaggedCount,
-                                     disabledCount: trace.disabledCount, overflow: trace.overflow)
+                                     disabledCount: trace.disabledCount, overflow: trace.overflow,
+                                     enabledAtStop: enabledAtStop)
     }
 }
 
@@ -182,6 +195,65 @@ final class MacStage {
     // Accessed only by the engine's serial queue.
     private var dragNumbers = DragEventNumberAllocator()
     private var lastDragProbeClean = false
+    private var lastDragInputBoundary: TimeInterval?
+    // Engine queue only; the closure consults an independent generation.
+    var canContinue: () -> Bool = { false }
+    private var axObserver: DragMouseProbe?
+    private var axInputSince: TimeInterval?
+
+    func beginAXObservation(continuingSince: TimeInterval? = nil) -> String {
+        let since = axInputSince ?? continuingSince ?? ProcessInfo.processInfo.systemUptime
+        if axObserver != nil && !axObservationSafe() { return "interrupted" }
+        endAXObservation()
+        guard canContinue(), noInputSince(since) else { return "cancelledOrInputChanged" }
+        let probe = DragMouseProbe(ownPID: ownPID)
+        let status = DispatchQueue.main.sync { probe.start() }
+        guard status == "active" else { return status }
+        axObserver = probe
+        axInputSince = since
+        return status
+    }
+
+    // Take a continuous input boundary before handing over to synthetic input.
+    func retireAXObservation() -> TimeInterval? {
+        guard axObservationSafe(), let since = axInputSince else { return nil }
+        endAXObservation()
+        guard canContinue(), noInputSince(since) else { return nil }
+        return since
+    }
+
+    func endAXObservation() {
+        if let observer = axObserver {
+            _ = DispatchQueue.main.sync { observer.stop() }
+        }
+        axObserver = nil
+        axInputSince = nil
+    }
+
+    func axObservationSafe() -> Bool {
+        guard canContinue(), let observer = axObserver, let since = axInputSince,
+              observer.veto.isClean, noInputSince(since),
+              DispatchQueue.main.sync(execute: { observer.isQuietForAX() }) else { return false }
+        return canContinue() && observer.veto.isClean && noInputSince(since)
+    }
+
+    private func restorationInputSafe(_ postedAt: TimeInterval, viaAX: Bool) -> Bool {
+        guard canContinue(), inputIsIdle() else { return false }
+        if viaAX { return axObservationSafe() }
+        guard lastDragProbeClean, let boundary = lastDragInputBoundary else { return false }
+        return noInputSince(min(boundary, postedAt)) && canContinue()
+    }
+
+    // Let the activation click settle, but never accept new input after arming.
+    func waitForAXIdle() -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.6
+        while axObservationSafe() {
+            if inputIsIdle() { return axObservationSafe() }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return false
+    }
 
     func stageManagerEnabled() -> Bool {
         // Synchronize before checking so Control Center changes are reflected.
@@ -308,9 +380,48 @@ final class MacStage {
         return match
     }
 
-    func add(_ ids: Set<WindowID>, expected: Snapshot) -> AXError? {
-        guard let match = currentButton(ids, expected: expected) else { return nil }
+    func add(_ ids: Set<WindowID>, expected: Snapshot,
+             context: DragRestorationContext) -> AXError? {
+        let pid = pid_t(context.plan.destination.pid)
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.20)
+        guard let focused = focusedWindow(app), CFEqual(focused, context.destinationElement),
+              let fresh = read(), fresh.snapshot == expected,
+              contextMatches(context, reading: fresh, sourcesVisible: false),
+              let match = currentButton(ids, expected: expected, foregroundPID: pid),
+              let focusBeforeAdd = focusedWindow(app), CFEqual(focusBeforeAdd, context.destinationElement),
+              axObservationSafe(), inputIsIdle(), canContinue(),
+              let since = axInputSince, ProcessInfo.processInfo.systemUptime - since <= 6,
+              spaces.current() == expected.space,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              canContinue() else { return nil }
         return AXUIElementPerformAction(match.element, "AXAddToStage" as CFString)
+    }
+
+    // Re-resolve PID/window/frame mapping and compare the retained AX element.
+    private func contextMatches(_ context: DragRestorationContext, reading: Reading,
+                                sourcesVisible: Bool) -> Bool {
+        let plan = context.plan
+        let target = plan.destination
+        let dest = reading.windows.filter { $0.id == target.id }
+        guard dest.count == 1, dest[0].pid == target.pid,
+              WindowFrame(dest[0].frame).approximatelyMatches(target.frame),
+              let destination = resolveAXWindow(pid: target.pid, id: target.id, frame: dest[0].frame),
+              CFEqual(destination, context.destinationElement) else { return false }
+        for id in plan.group {
+            guard let source = plan.originalWindows[id], let captured = context.sourceElements[id] else { return false }
+            let candidates = reading.windows.filter { $0.id == id }
+            if sourcesVisible {
+                guard candidates.count == 1, candidates[0].pid == source.pid else { return false }
+            } else if !candidates.isEmpty { return false }
+            let frame = sourcesVisible ? candidates[0].frame : source.frame.rect
+            guard let element = resolveAXWindow(pid: source.pid, id: id, frame: frame),
+                  CFEqual(element, captured) else { return false }
+            if sourcesVisible && stageWindow(for: element, pid: source.pid, among: reading.windows)?.id != id {
+                return false
+            }
+        }
+        return true
     }
 
 
@@ -341,23 +452,27 @@ final class MacStage {
         AXUIElementSetMessagingTimeout(app, 0.20)
         guard let windows = attribute(app, "AXWindows") as? [AXUIElement] else { return nil }
         let target = WindowFrame(frame)
-        let numbered = windows.filter { axWindowNumber($0) == id }
-        if numbered.count == 1 {
-            guard attribute(numbered[0], "AXRole") as? String == "AXWindow",
-                  let numberedFrame = axFrame(numbered[0]),
-                  numberedFrame.approximatelyMatches(target, tolerance: 2) else { return nil }
-            return numbered[0]
+        let evidence = windows.map { element -> AXWindowIdentityEvidence in
+            let number = axWindowNumber(element)
+            guard number == nil || number == id else {
+                return AXWindowIdentityEvidence(number: number, frame: nil, validOwnerAndRole: false)
+            }
+            var owner: pid_t = 0
+            let valid = AXUIElementGetPid(element, &owner) == .success && owner == pid &&
+                attribute(element, "AXRole") as? String == "AXWindow"
+            return AXWindowIdentityEvidence(number: number, frame: valid ? axFrame(element) : nil,
+                                            validOwnerAndRole: valid)
         }
-        if numbered.count > 1 { return nil }
-        let matching = windows.filter {
-            attribute($0, "AXRole") as? String == "AXWindow"
-                && (axFrame($0)?.approximatelyMatches(target, tolerance: 2) ?? false)
-        }
-        return matching.count == 1 ? matching[0] : nil
+        guard let index = AXWindowIdentityPolicy.uniqueIndex(id: id, frame: target, candidates: evidence)
+        else { return nil }
+        return windows[index]
     }
 
     private func stageWindow(for element: AXUIElement, pid: pid_t,
                              among windows: [StageWindow]) -> StageWindow? {
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(element, &owner) == .success, owner == pid,
+              attribute(element, "AXRole") as? String == "AXWindow" else { return nil }
         if let number = axWindowNumber(element) {
             let numbered = windows.filter { $0.pid == pid && $0.id == number }
             if numbered.count == 1 {
@@ -365,7 +480,7 @@ final class MacStage {
                       WindowFrame(numbered[0].frame).approximatelyMatches(frame, tolerance: 2) else { return nil }
                 return numbered[0]
             }
-            if numbered.count > 1 { return nil }
+            return nil
         }
         guard let frame = axFrame(element) else { return nil }
         let matching = windows.filter {
@@ -403,6 +518,7 @@ final class MacStage {
         var sourceElements = [WindowID: AXUIElement]()
         for window in sourceWindows {
             guard let element = resolveAXWindow(pid: window.pid, id: window.id, frame: window.frame),
+                  stageWindow(for: element, pid: window.pid, among: previous.windows)?.id == window.id,
                   isSettable(element, "AXPosition"), isSettable(element, "AXSize"),
                   let axOriginal = axFrame(element),
                   axOriginal.approximatelyMatches(WindowFrame(window.frame), tolerance: 2) else {
@@ -420,7 +536,14 @@ final class MacStage {
             destination: WindowGeometry(id: destination.id, pid: Int32(destination.pid),
                                         frame: WindowFrame(destination.frame)))
         guard DragRestorationPolicy.isValid(plan),
-              Set(sourceElements.keys) == group else { return nil }
+              Set(sourceElements.keys) == group,
+              sourceElements.values.allSatisfy({ !CFEqual($0, focused) }) else { return nil }
+        let elements = Array(sourceElements.values)
+        for i in elements.indices {
+            for j in elements.indices where j > i {
+                guard !CFEqual(elements[i], elements[j]) else { return nil }
+            }
+        }
         return DragRestorationContext(plan: plan, sourceElements: sourceElements,
                                       destinationElement: focused)
     }
@@ -444,13 +567,14 @@ final class MacStage {
     // generated. A short age limit, unchanged stage, idle input and no-input-
     // since-post checks prevent delayed restoration from overriding the user.
     func restoreAfterDrag(_ context: DragRestorationContext, current: Reading,
-                          postedAt: TimeInterval, log: (String) -> Void) -> DragRestorationResult {
+                          postedAt: TimeInterval, viaAX: Bool = false,
+                          log: (String) -> Void) -> DragRestorationResult {
         let plan = context.plan
         let failedAll = plan.group
         let foregroundPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let now = ProcessInfo.processInfo.systemUptime
-        let inputSafe = inputIsIdle() && noInputSince(postedAt)
-        let observerSafe = lastDragProbeClean
+        let inputSafe = restorationInputSafe(postedAt, viaAX: viaAX)
+        let observerSafe = viaAX ? axObservationSafe() : lastDragProbeClean
         let policySafe = DragRestorationPolicy.canRestore(plan, current: current.snapshot,
                   foregroundPID: foregroundPID, now: now, postedAt: postedAt,
                   maxAge: 3, inputIdle: inputSafe && observerSafe)
@@ -460,6 +584,7 @@ final class MacStage {
         let fresh = read()
         guard policySafe, managerSafe, displaySafe, spaceSafe,
               let fresh, fresh.snapshot.space == plan.space,
+              fresh.snapshot == current.snapshot,
               fresh.snapshot.visible == plan.expectedVisible else {
             let failures = [
                 policySafe ? nil : "policyForegroundDeadlineOrInput",
@@ -476,12 +601,45 @@ final class MacStage {
                                          focusRestored: false, reason: "preflightRefused:\(failures)")
         }
 
+        guard contextMatches(context, reading: fresh, sourcesVisible: true),
+              restorationInputSafe(postedAt, viaAX: viaAX) else {
+            return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
+                                         focusRestored: false, reason: "identityOrInputChanged")
+        }
         let currentByID = Dictionary(uniqueKeysWithValues: fresh.windows.map { ($0.id, $0) })
         guard let destinationNow = currentByID[plan.destination.id],
               Int32(destinationNow.pid) == plan.destination.pid,
               WindowFrame(destinationNow.frame).approximatelyMatches(plan.destination.frame, tolerance: 2) else {
             return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
                                          focusRestored: false, reason: "destinationWindowChanged")
+        }
+
+        let allowedPIDs = Set(plan.originalWindows.values.map(\.pid)).union([plan.destination.pid])
+        // Fresh identity/Space/membership check before each write, then check
+        // input and the independent cancellation generation again after AX reads.
+        func mutationSafe(target: WindowGeometry, element: AXUIElement) -> Bool {
+            guard canContinue(), restorationInputSafe(postedAt, viaAX: viaAX),
+                  stageManagerEnabled(), displayCount() == 1,
+                  let latest = read(), latest.snapshot == current.snapshot,
+                  let destination = latest.windows.first(where: { $0.id == plan.destination.id && $0.pid == plan.destination.pid }),
+                  WindowFrame(destination.frame).approximatelyMatches(plan.destination.frame),
+                  let exactDestination = resolveAXWindow(pid: plan.destination.pid, id: plan.destination.id, frame: destination.frame),
+                  CFEqual(exactDestination, context.destinationElement) else { return false }
+            let identitiesSafe = (Array(plan.originalWindows.values) + [plan.destination]).allSatisfy { original in
+                let windows = latest.windows.filter { $0.id == original.id }
+                return windows.count == 1 && windows[0].pid == original.pid
+            }
+            let matches = latest.windows.filter { $0.id == target.id }
+            guard identitiesSafe, matches.count == 1, matches[0].pid == target.pid,
+                  let exact = resolveAXWindow(pid: target.pid, id: target.id, frame: matches[0].frame),
+                  CFEqual(exact, element),
+                  stageWindow(for: exact, pid: target.pid, among: latest.windows)?.id == target.id,
+                  allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)),
+                  spaces.current() == plan.space,
+                  restorationInputSafe(postedAt, viaAX: viaAX),
+                  ProcessInfo.processInfo.systemUptime - postedAt <= 3,
+                  canContinue() else { return false }
+            return true
         }
 
         var restored = Set<WindowID>()
@@ -496,7 +654,7 @@ final class MacStage {
                   let before = axFrame(element),
                   before.approximatelyMatches(WindowFrame(currentWindow.frame), tolerance: 2),
                   isSettable(element, "AXPosition"), isSettable(element, "AXSize"),
-                  spaces.current() == plan.space, inputIsIdle(), noInputSince(postedAt),
+                  spaces.current() == plan.space, restorationInputSafe(postedAt, viaAX: viaAX),
                   ProcessInfo.processInfo.systemUptime - postedAt <= 3 else {
                 failed.insert(id)
                 windowDetails[id] = "identityOrSafetyPreflightFailed"
@@ -507,18 +665,19 @@ final class MacStage {
             var detail = "alreadyAtOriginalFrame"
             if !before.approximatelyMatches(original.frame) {
                 var point = CGPoint(x: original.frame.x, y: original.frame.y)
-                if let value = AXValueCreate(.cgPoint, &point) {
+                if let value = AXValueCreate(.cgPoint, &point),
+                   mutationSafe(target: original, element: element) {
                     let error = AXUIElementSetAttributeValue(element, "AXPosition" as CFString, value)
                     succeeded = error == .success
                     detail = "positionAXError=\(error.rawValue)"
                 } else {
                     succeeded = false
-                    detail = "positionValueCreationFailed"
+                    detail = "positionValueOrSafetyCheckFailed"
                 }
             }
             if succeeded && (abs(before.width - original.frame.width) > 2
                              || abs(before.height - original.frame.height) > 2) {
-                guard inputIsIdle(), noInputSince(postedAt), spaces.current() == plan.space,
+                guard restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
                       ProcessInfo.processInfo.systemUptime - postedAt <= 3 else {
                     succeeded = false
                     detail += " sizeSafetyCheckFailed"
@@ -527,13 +686,14 @@ final class MacStage {
                     continue
                 }
                 var size = CGSize(width: original.frame.width, height: original.frame.height)
-                if let value = AXValueCreate(.cgSize, &size) {
+                if let value = AXValueCreate(.cgSize, &size),
+                   mutationSafe(target: original, element: element) {
                     let error = AXUIElementSetAttributeValue(element, "AXSize" as CFString, value)
                     succeeded = error == .success
                     detail += " sizeAXError=\(error.rawValue)"
                 } else {
                     succeeded = false
-                    detail += " sizeValueCreationFailed"
+                    detail += " sizeValueOrSafetyCheckFailed"
                 }
             }
             let after = axFrame(element)
@@ -584,10 +744,9 @@ final class MacStage {
         var focusRestored = false
         var focusAttempted = false
         var focusReason = "focusPreflightRefused"
-        let allowedPIDs = Set(plan.originalWindows.values.map(\.pid)).union([plan.destination.pid])
         let currentForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if allowedPIDs.contains(Int32(currentForeground ?? -1)),
-           inputIsIdle(), noInputSince(postedAt), spaces.current() == plan.space,
+           restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
            ProcessInfo.processInfo.systemUptime - postedAt <= 3,
            let destinationAXFrame = axFrame(context.destinationElement),
            destinationAXFrame.approximatelyMatches(plan.destination.frame, tolerance: 2),
@@ -595,16 +754,26 @@ final class MacStage {
            !destinationApp.isTerminated, !destinationApp.isHidden {
             let appElement = AXUIElementCreateApplication(pid_t(plan.destination.pid))
             AXUIElementSetMessagingTimeout(appElement, 0.20)
+            guard mutationSafe(target: plan.destination, element: context.destinationElement) else {
+                return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
+                                             focusRestored: false, reason: "cancelledBeforeActivation",
+                                             windowDetails: windowDetails)
+            }
             let activated = destinationApp.activate(options: [.activateIgnoringOtherApps])
-            if inputIsIdle(), noInputSince(postedAt), spaces.current() == plan.space,
+            if restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
                ProcessInfo.processInfo.systemUptime - postedAt <= 3,
                let beforeRaise = read(), beforeRaise.snapshot == current.snapshot,
                let destinationBeforeRaise = beforeRaise.windows.first(where: { $0.id == plan.destination.id }),
                Int32(destinationBeforeRaise.pid) == plan.destination.pid,
                WindowFrame(destinationBeforeRaise.frame).approximatelyMatches(plan.destination.frame, tolerance: 2),
-               inputIsIdle(), noInputSince(postedAt), spaces.current() == plan.space,
+               restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
                ProcessInfo.processInfo.systemUptime - postedAt <= 3,
                allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)) {
+                guard mutationSafe(target: plan.destination, element: context.destinationElement) else {
+                    return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
+                                                 focusRestored: false, reason: "cancelledBeforeRaise",
+                                                 windowDetails: windowDetails)
+                }
                 focusAttempted = true
                 let raised = AXUIElementPerformAction(context.destinationElement, "AXRaise" as CFString)
                 if let finalReading = read(), finalReading.snapshot.space == plan.space,
@@ -637,7 +806,7 @@ final class MacStage {
         AXUIElementSetMessagingTimeout(appElement, 0.20)
         func safeNow() -> Bool {
             stageManagerEnabled() && displayCount() == 1 &&
-                spaces.current() == plan.space && inputIsIdle() && noInputSince(postedAt) &&
+                spaces.current() == plan.space && restorationInputSafe(postedAt, viaAX: viaAX) &&
                 allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1))
         }
         while verifier.status == .waiting {
@@ -700,12 +869,12 @@ final class MacStage {
     // This is read-only, including when it refuses a previously verified result.
     func finalRestorationStillMatches(_ context: DragRestorationContext,
                                       result: DragRestorationResult, reading: Reading,
-                                      postedAt: TimeInterval) -> Bool {
+                                      postedAt: TimeInterval, viaAX: Bool = false) -> Bool {
         let plan = context.plan
         let allowedPIDs = Set(plan.originalWindows.values.map(\.pid)).union([plan.destination.pid])
         func safe() -> Bool {
             stageManagerEnabled() && displayCount() == 1 &&
-                spaces.current() == plan.space && inputIsIdle() && noInputSince(postedAt) &&
+                spaces.current() == plan.space && restorationInputSafe(postedAt, viaAX: viaAX) &&
                 allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1))
         }
         guard safe(), reading.snapshot.space == plan.space,
@@ -724,6 +893,9 @@ final class MacStage {
                   stageWindow(for: focused, pid: pid_t(plan.destination.pid), among: reading.windows)?.id == plan.destination.id,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == plan.destination.pid
             else { return false }
+        }
+        if result.complete && !contextMatches(context, reading: reading, sourcesVisible: true) {
+            return false
         }
         return safe()
     }
@@ -752,7 +924,8 @@ final class MacStage {
 
     // Only move the pointer, never resize, move, minimize or raise a window.
     // A posted move is not evidence that WindowManager revealed the strip.
-    func revealStrip(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t) -> StripClickResult {
+    func revealStrip(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t,
+                     inputBoundary: TimeInterval? = nil) -> StripClickResult {
         guard CGPreflightPostEventAccess() else { return .permissionRequired }
         guard currentButton(ids, expected: expected, foregroundPID: foregroundPID) != nil else { return .stageChanged }
         guard inputIsIdle() else { return .inputBusy }
@@ -764,6 +937,8 @@ final class MacStage {
             return .eventUnavailable
         }
         move.flags = []
+        guard canContinue(), inputIsIdle(),
+              inputBoundary.map({ noInputSince($0) }) ?? true else { return .cancelled }
         move.post(tap: .cghidEventTap)
         return .posted
     }
@@ -772,7 +947,11 @@ final class MacStage {
     // thumbnail hit is required for both gestures; no coordinate-only fallback.
     func gesture(_ ids: Set<WindowID>, expected: Snapshot, foregroundPID: pid_t,
                  drag: Bool, afterReveal: Bool = false,
-                 revealedAt: TimeInterval? = nil, log: (String) -> Void) -> StripClickResult {
+                 revealedAt: TimeInterval? = nil, inputBoundary: TimeInterval? = nil,
+                 restorationContext: DragRestorationContext? = nil,
+                 log: (String) -> Void) -> StripClickResult {
+        let preparationStarted = inputBoundary ?? ProcessInfo.processInfo.systemUptime
+        guard canContinue(), noInputSince(preparationStarted) else { return .cancelled }
         guard CGPreflightPostEventAccess() else { return .permissionRequired }
         guard let button = currentButton(ids, expected: expected, foregroundPID: foregroundPID),
               let root = root() else { return .stageChanged }
@@ -823,6 +1002,9 @@ final class MacStage {
             let destination = CGPoint(x: screen.midX, y: screen.midY)
             guard destination.x - target.x >= 80,
                   let fresh = read(), fresh.snapshot == expected,
+                  let context = restorationContext,
+                  context.plan.group == ids, context.plan.destination.pid == foregroundPID,
+                  contextMatches(context, reading: fresh, sourcesVisible: false),
                   fresh.windows.contains(where: { $0.frame.contains(destination) }),
                   spaces.current() == expected.space,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID,
@@ -833,13 +1015,18 @@ final class MacStage {
             let probe = DragMouseProbe(ownPID: ownPID)
             let probeStatus = DispatchQueue.main.sync { probe.start() }
             lastDragProbeClean = false
+            lastDragInputBoundary = nil
             var dragSubmitted = false
             defer {
                 if probeStatus == "active" {
                     // Brief bounded drain after mouse-up, never while held.
                     if dragSubmitted { Thread.sleep(forTimeInterval: 0.25) }
+                    // Include teardown/logging/return time in the event-age
+                    // check; do not leave an unobserved gap before postedAt.
+                    lastDragInputBoundary = ProcessInfo.processInfo.systemUptime
                     let summary = DispatchQueue.main.sync { probe.stop() }
-                    lastDragProbeClean = dragSubmitted && summary.taggedCount > 0 &&
+                    lastDragProbeClean = dragSubmitted && probe.veto.isClean && summary.enabledAtStop &&
+                        summary.taggedCount > 0 &&
                         summary.untaggedCount == 0 && summary.disabledCount == 0 && summary.overflow == 0
                     log("Drag receipt group=\(ids.sorted()) status=active submitted=\(dragSubmitted) " +
                         "restorationObserverClean=\(lastDragProbeClean) " + summary.diagnostics)
@@ -864,8 +1051,11 @@ final class MacStage {
                 guard let location = CGEvent(source: nil)?.location,
                       abs(location.x - edge.x) <= 2, abs(location.y - edge.y) <= 2 else { return .inputBusy }
             }
+            guard probeStatus == "active", probe.veto.isClean, canContinue(),
+                  noInputSince(preparationStarted) else { return .cancelled }
             let result = dragThumbnail(ids, from: target, to: destination,
-                                       receiptTag: probeStatus == "active" ? probe.tag : nil, log: log)
+                                       receiptTag: probe.tag, veto: probe.veto,
+                                       inputBoundary: preparationStarted, log: log)
             dragSubmitted = result == .posted
             return result
         }
@@ -883,6 +1073,7 @@ final class MacStage {
         // WindowServer can retain the mouse events' Shift flag after mouse-up.
         release.type = .flagsChanged
         release.flags = []
+        guard canContinue(), inputIsIdle(), noInputSince(preparationStarted) else { return .cancelled }
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
         release.post(tap: .cghidEventTap)
@@ -890,7 +1081,8 @@ final class MacStage {
     }
 
     private func dragThumbnail(_ ids: Set<WindowID>, from start: CGPoint, to end: CGPoint,
-                               receiptTag: Int64?, log: (String) -> Void) -> StripClickResult {
+                               receiptTag: Int64?, veto: InputActivityVeto,
+                               inputBoundary: TimeInterval, log: (String) -> Void) -> StripClickResult {
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                                  mouseCursorPosition: start, mouseButton: .left),
@@ -949,22 +1141,39 @@ final class MacStage {
         let now = { ProcessInfo.processInfo.systemUptime }
         let timestamp: (CGEvent) -> UInt64 = { $0.timestamp }
         let post: (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }
+        guard canContinue(), veto.isClean, inputIsIdle(), noInputSince(inputBoundary) else { return .cancelled }
         let startedAt = now()
+        var lastPoint = start
+        var submittedTypes: [UInt32] = [down.type.rawValue]
+        var interrupted = false
         trace.submit(down, now: now, timestamp: timestamp, post: post)
         // Always submit mouse-up before writing diagnostics. Submission does
         // not establish delivery or native Stage Manager grouping.
         defer {
+            // Cleanup bypasses cancellation, but never jump to an unvisited drop point.
+            if interrupted { up.location = lastPoint }
             trace.submit(up, now: now, timestamp: timestamp, post: post)
+            submittedTypes.append(up.type.rawValue)
             let durationMs = (now() - startedAt) * 1000
-            log(plan + " result=submitted durationMs=\(durationMs) mouseUpSubmitted=true " +
-                "submittedEventCount=\(trace.samples.count) submittedEventTypes=\(events.map { $0.type.rawValue }) " +
+            log(plan + " result=\(interrupted ? "cancelledAfterDown" : "submitted") durationMs=\(durationMs) mouseUpSubmitted=true " +
+                "submittedEventCount=\(trace.samples.count) submittedEventTypes=\(submittedTypes) " +
                 "submittedMouseUpCount=1 submitTimestampsNs=\(trace.samples.map { $0.beforeTimestamp }) " +
                 "localAfterPostTimestampsNs=\(trace.samples.map { $0.afterTimestamp }) " +
                 "postCallDurationsMs=\(trace.callDurationsMs) interPostGapsMs=\(trace.interCallGapsMs)")
         }
         for event in events.dropFirst().dropLast() {
             Thread.sleep(forTimeInterval: 0.012)
+            guard canContinue(), veto.isClean else {
+                interrupted = true
+                return .cancelled
+            }
             trace.submit(event, now: now, timestamp: timestamp, post: post)
+            lastPoint = event.location
+            submittedTypes.append(event.type.rawValue)
+        }
+        if !canContinue() || !veto.isClean {
+            interrupted = true
+            return .cancelled
         }
         return .posted
     }

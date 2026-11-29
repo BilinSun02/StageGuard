@@ -25,6 +25,66 @@ check(!diagnosticAttempt.isPending &&
       diagnosticAttempt.take(now: 23, deadline: 28) == nil,
       "drag diagnostic cannot retry unless a reveal retry is explicitly scheduled")
 
+
+let cancellationTest = CancellationGeneration()
+check(cancellationTest.permits(0), "initial generation is permitted")
+let cancelledGeneration = cancellationTest.cancel()
+check(!cancellationTest.permits(0) && cancellationTest.permits(cancelledGeneration),
+      "cancellation immediately invalidates old work")
+let newerGeneration = cancellationTest.cancel()
+check(!cancellationTest.permits(cancelledGeneration) && cancellationTest.permits(newerGeneration),
+      "later invalidation cannot rearm a stale operation")
+let inputVetoTest = InputActivityVeto()
+check(inputVetoTest.isClean, "new input observer begins clean")
+inputVetoTest.interrupt()
+check(!inputVetoTest.isClean, "input veto is sticky")
+inputVetoTest.interrupt()
+check(!inputVetoTest.isClean, "additional input cannot clear veto")
+
+
+// Hold an engine-like queue busy while another thread cancels its generation.
+// The cancelled work must see the veto before the queue can apply a new mode.
+let independentCancel = CancellationGeneration()
+let busyQueue = DispatchQueue(label: "test.cancel.busy")
+let entered = DispatchSemaphore(value: 0)
+let resume = DispatchSemaphore(value: 0)
+let finished = DispatchSemaphore(value: 0)
+let observedCancellation = InputActivityVeto()
+busyQueue.async {
+    entered.signal()
+    resume.wait()
+    if !independentCancel.permits(0) { observedCancellation.interrupt() }
+    finished.signal()
+}
+check(entered.wait(timeout: .now() + 2) == .success, "engine-like queue is occupied")
+_ = independentCancel.cancel()
+resume.signal()
+check(finished.wait(timeout: .now() + 2) == .success && !observedCancellation.isClean,
+      "independent cancellation reaches occupied engine before its queued mode change")
+
+
+let identityFrame = WindowFrame(CGRect(x: 137, y: 105, width: 664, height: 379))
+let wrongNumber = AXWindowIdentityEvidence(number: 999, frame: identityFrame, validOwnerAndRole: true)
+let unnamed = AXWindowIdentityEvidence(number: nil, frame: identityFrame, validOwnerAndRole: true)
+let exact = AXWindowIdentityEvidence(number: 161, frame: identityFrame, validOwnerAndRole: true)
+let wrongOwner = AXWindowIdentityEvidence(number: 161, frame: identityFrame, validOwnerAndRole: false)
+let wrongFrame = AXWindowIdentityEvidence(number: 161,
+    frame: WindowFrame(CGRect(x: 412, y: 288, width: 664, height: 379)), validOwnerAndRole: true)
+check(AXWindowIdentityPolicy.uniqueIndex(id: 161, frame: identityFrame, candidates: [wrongNumber]) == nil,
+      "contradictory window number never falls back to geometry")
+check(AXWindowIdentityPolicy.uniqueIndex(id: 161, frame: identityFrame, candidates: [wrongNumber, unnamed]) == 1,
+      "unique unnumbered window can match geometry")
+check(AXWindowIdentityPolicy.uniqueIndex(id: 161, frame: identityFrame, candidates: [unnamed, unnamed]) == nil,
+      "ambiguous geometry refuses window identity")
+check(AXWindowIdentityPolicy.uniqueIndex(id: 161, frame: identityFrame, candidates: [unnamed, exact]) == 1,
+      "exact number takes precedence over geometry")
+check(AXWindowIdentityPolicy.uniqueIndex(id: 161, frame: identityFrame, candidates: [exact, exact]) == nil,
+      "duplicate exact numbers refuse window identity")
+check(AXWindowIdentityPolicy.uniqueIndex(id: 161, frame: identityFrame, candidates: [wrongOwner, unnamed]) == nil,
+      "wrong owner or role on numbered window cannot fall back")
+check(AXWindowIdentityPolicy.uniqueIndex(id: 161, frame: identityFrame, candidates: [wrongFrame, unnamed]) == nil,
+      "numbered window with contradictory frame cannot fall back")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])

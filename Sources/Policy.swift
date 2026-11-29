@@ -1,5 +1,38 @@
 import Foundation
 
+// Independent cancellation signal; only the engine applies a new generation.
+final class CancellationGeneration {
+    private let lock = NSLock()
+    private var generation: UInt64 = 0
+
+    func cancel() -> UInt64 {
+        lock.lock(); defer { lock.unlock() }
+        generation &+= 1
+        return generation
+    }
+
+    func permits(_ value: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return generation == value
+    }
+}
+
+// Sticky input veto. No input payload is stored.
+final class InputActivityVeto {
+    private let lock = NSLock()
+    private var interrupted = false
+
+    func interrupt() {
+        lock.lock(); defer { lock.unlock() }
+        interrupted = true
+    }
+
+    var isClean: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !interrupted
+    }
+}
+
 typealias WindowID = UInt32
 
 struct Snapshot: Equatable {
@@ -32,6 +65,33 @@ struct WindowFrame: Equatable {
         tolerance.isFinite && tolerance >= 0 &&
         abs(x - other.x) <= tolerance && abs(y - other.y) <= tolerance &&
         abs(width - other.width) <= tolerance && abs(height - other.height) <= tolerance
+    }
+}
+
+// AXWindowNumber, when present, is authoritative. A missing number may use
+// a unique geometry match, but a contradictory number must never do so.
+struct AXWindowIdentityEvidence {
+    let number: WindowID?
+    let frame: WindowFrame?
+    let validOwnerAndRole: Bool
+}
+
+enum AXWindowIdentityPolicy {
+    static func uniqueIndex(id: WindowID, frame: WindowFrame,
+                            candidates: [AXWindowIdentityEvidence]) -> Int? {
+        guard frame.isUsable else { return nil }
+        let numbered = candidates.indices.filter { candidates[$0].number == id }
+        if numbered.count > 1 { return nil }
+        func matches(_ index: Int) -> Bool {
+            let candidate = candidates[index]
+            return candidate.validOwnerAndRole &&
+                (candidate.frame?.approximatelyMatches(frame) ?? false)
+        }
+        if let index = numbered.first { return matches(index) ? index : nil }
+        let unnumbered = candidates.indices.filter {
+            candidates[$0].number == nil && matches($0)
+        }
+        return unnumbered.count == 1 ? unnumbered[0] : nil
     }
 }
 
