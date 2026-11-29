@@ -5,6 +5,98 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Darwin
 
+// Read-only live Unified Logging probe. It subscribes only to the
+// WindowManagement stage-change marker and never requests private log data.
+final class StageManagerLogProbe {
+    private let lock = NSLock()
+    private var process: Process?
+    private var pipe: Pipe?
+    private var buffer = Data()
+    private var onEvent: ((StageManagerLogEvent) -> Void)?
+
+    func start(onEvent: @escaping (StageManagerLogEvent) -> Void) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        if process != nil { return "alreadyRunning" }
+
+        let child = Process()
+        let output = Pipe()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+        child.arguments = [
+            "stream", "--style", "json", "--level", "debug",
+            "--predicate",
+            "subsystem == \"com.apple.windowmanagement\" AND eventMessage CONTAINS \"Stage windows did change\""
+        ]
+        child.standardOutput = output
+        child.standardError = FileHandle.nullDevice
+        child.standardInput = FileHandle.nullDevice
+        do {
+            try child.run()
+        } catch {
+            return "unavailable:\(error.localizedDescription)"
+        }
+        process = child
+        pipe = output
+        buffer = Data()
+        self.onEvent = onEvent
+        output.fileHandleForReading.readabilityHandler = { [weak self, weak child] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                if let child { self?.finished(child) }
+                return
+            }
+            self?.consume(data)
+        }
+        return "started"
+    }
+
+    private func consume(_ data: Data) {
+        lock.lock()
+        buffer.append(data)
+        var lines: [Data] = []
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            lines.append(buffer.subdata(in: 0..<newline))
+            buffer.removeSubrange(0...newline)
+        }
+        let callback = onEvent
+        lock.unlock()
+
+        guard let callback else { return }
+        for line in lines {
+            guard let text = String(data: line, encoding: .utf8),
+                  let event = StageManagerLogPolicy.parse(text) else { continue }
+            callback(event)
+        }
+    }
+
+    private func finished(_ child: Process) {
+        lock.lock()
+        if let current = process, current === child {
+            process = nil
+            pipe = nil
+            buffer = Data()
+            onEvent = nil
+        }
+        lock.unlock()
+    }
+
+    func stop() {
+        lock.lock()
+        let child = process
+        let output = pipe
+        process = nil
+        pipe = nil
+        buffer = Data()
+        onEvent = nil
+        lock.unlock()
+
+        output?.fileHandleForReading.readabilityHandler = nil
+        if child?.isRunning == true { child?.terminate() }
+        try? output?.fileHandleForReading.close()
+    }
+}
+
 struct StageContinuityEvidenceSample {
     let activeSpaceBefore: UInt64?
     let activeSpaceAfter: UInt64?
@@ -957,6 +1049,111 @@ final class MacStage {
             guard safe() else { truncated = true; break }
             let actionNames = actions(element).sorted()
             guard safe() else { truncated = true; break }
+            let values = groupIDs.map { String(describing: $0) } ?? "none"
+            log("Stage evidence AX schema phase=\(phase) node=\(visited) depth=\(depth) edge=\(edge) " +
+                "role=\(role) identifier=\(String(describing: identifier)) windowsIDs=\(values) " +
+                "attributes=\(attributes.sorted()) parameterized=\(parameterized.sorted()) actions=\(actionNames)")
+            guard safe() else { truncated = true; break }
+
+            for name in edges where attributes.contains(name) {
+                var raw: CFTypeRef?
+                let error = AXUIElementCopyAttributeValue(element, name as CFString, &raw)
+                guard safe() else { truncated = true; break }
+                if error == .success, let raw {
+                    if CFGetTypeID(raw) == AXUIElementGetTypeID() {
+                        stack.append((raw as! AXUIElement, depth + 1, name))
+                    } else if let children = raw as? [AXUIElement] {
+                        stack.append(contentsOf: children.map { ($0, depth + 1, name) })
+                    }
+                } else if error != .attributeUnsupported && error != .noValue {
+                    failures += 1
+                }
+            }
+            if truncated { break }
+        }
+        log("Stage evidence AX schema summary phase=\(phase) visited=\(visited) truncated=\(truncated) " +
+            "failures=\(failures) startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
+            "stageGroupContinuity=unproven authorizationUse=none")
+    }
+
+    // Opt-in, read-only cross-layer evidence. SkyLight reports desktop Space
+    // placement and order-in state; neither is Stage Manager group membership.
+    func captureStageContinuityEvidence(ids: [WindowID], expectedSpace: UInt64,
+                                        phase: String, log: (String) -> Void) -> StageContinuityEvidenceSample {
+        let start = ProcessInfo.processInfo.systemUptime
+        let activeBefore = spaces.current()
+        let unique = Array(Set(ids).sorted())
+        let selected = Array(unique.prefix(StageEvidencePolicy.maximumWindowIDs))
+        let inventoryTruncated = unique.count > selected.count
+        var windows: [WindowID: WindowServerWindowEvidence] = [:]
+        for id in selected {
+            guard canContinue(), spaces.current() == expectedSpace else { break }
+            let evidence = spaces.windowEvidence(id)
+            windows[id] = evidence
+            let active = spaces.current()
+            log("Stage evidence SkyLight phase=\(phase) id=\(id) " +
+                "spaces=\(evidence.spaces.diagnostic) order=\(evidence.order.diagnostic) " +
+                "spacesSymbol=\(evidence.spacesSymbol) orderSymbol=\(evidence.orderSymbol) " +
+                "activeSpace=\(String(describing: active)) stageGroupContinuity=unproven")
+        }
+        let activeAfter = spaces.current()
+        let sampleEnd = ProcessInfo.processInfo.systemUptime
+        let truncated = inventoryTruncated || windows.count != selected.count
+        let bracketMatches = activeBefore == expectedSpace && activeAfter == expectedSpace && canContinue()
+        log("Stage evidence SkyLight sample phase=\(phase) requested=\(unique.count) sampled=\(windows.count) " +
+            "truncated=\(truncated) startUptime=\(start) endUptime=\(sampleEnd) " +
+            "activeSpaceBefore=\(String(describing: activeBefore)) activeSpaceAfter=\(String(describing: activeAfter)) " +
+            "bracketMatches=\(bracketMatches) stageGroupContinuity=unproven authorizationUse=none")
+        inspectStageEvidenceAXSchema(phase: phase, expectedSpace: expectedSpace, log: log)
+        return StageContinuityEvidenceSample(activeSpaceBefore: activeBefore, activeSpaceAfter: activeAfter,
+            windows: windows, started: start, ended: sampleEnd,
+            bracketMatches: bracketMatches, truncated: truncated)
+    }
+
+    // Survey AX metadata names and alternate structural edges without reading
+    // titles, descriptions, values or window contents. This is still AX data,
+    // so it is separate from the independent SkyLight observations.
+    private func inspectStageEvidenceAXSchema(phase: String, expectedSpace: UInt64,
+                                              log: (String) -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
+        let deadline = start + 0.8
+        guard let root = root() else {
+            log("Stage evidence AX schema phase=\(phase) rootUnavailable=true stageGroupContinuity=unproven")
+            return
+        }
+        let edges = ["AXChildren", "AXWindows", "AXContents", "AXRows", "AXVisibleChildren", "AXSelectedChildren"]
+        var stack: [(AXUIElement, Int, String)] = [(root, 0, "application")]
+        var seen: [AXUIElement] = []
+        var visited = 0
+        var failures = 0
+        var truncated = false
+        func safe() -> Bool {
+            ProcessInfo.processInfo.systemUptime < deadline &&
+                spaces.current() == expectedSpace && canContinue()
+        }
+        while let (element, depth, edge) = stack.popLast() {
+            guard visited < 80, depth <= 16, safe() else { truncated = true; break }
+            if seen.contains(where: { CFEqual($0, element) }) { continue }
+            seen.append(element)
+            visited += 1
+            AXUIElementSetMessagingTimeout(element, 0.10)
+
+            var rawAttributes: CFArray?
+            let attributeError = AXUIElementCopyAttributeNames(element, &rawAttributes)
+            let attributes = attributeError == .success ? (rawAttributes as? [String] ?? []) : []
+            if attributeError != .success && attributeError != .attributeUnsupported { failures += 1 }
+            guard safe() else { truncated = true; break }
+
+            var rawParameterized: CFArray?
+            let parameterizedError = AXUIElementCopyParameterizedAttributeNames(element, &rawParameterized)
+            let parameterized = parameterizedError == .success ? (rawParameterized as? [String] ?? []) : []
+            if parameterizedError != .success && parameterizedError != .attributeUnsupported { failures += 1 }
+            guard safe() else { truncated = true; break }
+
+            let role = attribute(element, "AXRole") as? String ?? "unknown"
+            let identifier = attribute(element, "AXIdentifier") as? String
+            let groupIDs = ids(element)?.sorted()
+            let actionNames = actions(element).sorted()
             let values = groupIDs.map { String(describing: $0) } ?? "none"
             log("Stage evidence AX schema phase=\(phase) node=\(visited) depth=\(depth) edge=\(edge) " +
                 "role=\(role) identifier=\(String(describing: identifier)) windowsIDs=\(values) " +

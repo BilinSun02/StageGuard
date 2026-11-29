@@ -86,6 +86,7 @@ struct Transaction {
 final class Engine {
     private let queue = DispatchQueue(label: "local.stageguard.engine", qos: .utility)
     private let mac = MacStage()
+    private let stageManagerLogProbe = StageManagerLogProbe()
     private let cancellation = CancellationGeneration()
     private var appliedGeneration: UInt64 = 0
     let log = Log()
@@ -123,7 +124,7 @@ final class Engine {
 
     private func captureStageEvidence(_ reading: Reading, phase: String,
                                       additional: Set<WindowID> = []) -> StageEvidenceCheckpoint {
-        let ids = StageEvidencePolicy.allTrackedIDs(reading.snapshot, additional: additional)
+        let ids = StageEvidencePolicy.trackedIDs(reading.snapshot, additional: additional)
         let sample = mac.captureStageContinuityEvidence(ids: ids, expectedSpace: reading.snapshot.space,
                                                         phase: phase, log: log.write)
         return StageEvidenceCheckpoint(snapshot: reading.snapshot, sample: sample)
@@ -197,6 +198,20 @@ final class Engine {
             self.timer?.cancel(); self.timer = nil
             self.appliedGeneration = generation
             self.mode = value; self.reset(); self.cooldownUntil = 0
+            self.stageManagerLogProbe.stop()
+            if value == .stageEvidenceDiagnostic {
+                let probeStatus = self.stageManagerLogProbe.start { [weak self] event in
+                    self?.queue.async {
+                        guard let self, self.mode == .stageEvidenceDiagnostic else { return }
+                        self.log.write("Stage evidence UnifiedLog timestamp=\(event.timestamp) " +
+                            "processID=\(String(describing: event.processID)) category=\(String(describing: event.category)) " +
+                            "payloadRedacted=\(event.payloadRedacted) marker=StageWindowsDidChange " +
+                            "stageGroupContinuity=unproven")
+                    }
+                }
+                self.log.write("Stage evidence UnifiedLog status=\(probeStatus) subsystem=com.apple.windowmanagement " +
+                    "predicate=StageWindowsDidChange privateDataRequested=false")
+            }
             self.log.write("mode=\(value.rawValue)")
             if value == .paused { self.report("Paused — native behavior"); return }
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
@@ -221,6 +236,7 @@ final class Engine {
         queue.async {
             self.timer?.cancel(); self.timer = nil
             self.mode = .paused
+            self.stageManagerLogProbe.stop()
             self.reset()
             DispatchQueue.main.async(execute: completion)
         }
@@ -245,8 +261,11 @@ final class Engine {
         guard let reading = mac.read() else { reset(); report("Stage data unavailable — no action taken"); return }
         let current = reading.snapshot
         guard mac.canContinue() else { reset(); return }
-        if transaction == nil, mode != .stageEvidenceDiagnostic,
-           handleEmptyStripTransition(reading, generation: generation, readStarted: now) {
+        if mode == .stageEvidenceDiagnostic {
+            processStageEvidenceReading(reading)
+            return
+        }
+        if transaction == nil, handleEmptyStripTransition(reading, generation: generation, readStarted: now) {
             return
         }
         if var tx = transaction, tx.diagnosticObservation, !tx.axObservationRetired {
@@ -372,7 +391,6 @@ final class Engine {
             reset()
             baseline = current
             baselineReading = reading
-            if mode == .stageEvidenceDiagnostic { stageEvidenceBaseline = captureStageEvidence(reading, phase: "spaceReset") }
             report("Desktop changed — baseline reset")
             return
         }
@@ -747,11 +765,7 @@ final class Engine {
             baseline = current
             baselineReading = reading
             log.write("baseline space=\(current.space) visible=\(current.visible.sorted()) groups=\(current.groups.map { $0.sorted() }) \(reading.diagnostics)")
-            if mode == .stageEvidenceDiagnostic {
-                stageEvidenceBaseline = captureStageEvidence(reading, phase: "baseline")
-            }
             let status = mode == .observe ? "Observing — no window changes" :
-                mode == .stageEvidenceDiagnostic ? "Stage evidence armed — read-only" :
                 mode.isDragDiagnostic ? "Drag diagnostic armed — awaiting a stage transition" :
                 "Preserving existing windows"
             report(status)
@@ -763,18 +777,6 @@ final class Engine {
         baselineReading = reading
         let candidates = MergePolicy.candidates(previous: previous, current: current)
         log.write("transition space=\(current.space) before=\(previous.visible.sorted()) after=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) candidates=\(candidates.map { $0.sorted() }) \(reading.diagnostics)")
-        if mode == .stageEvidenceDiagnostic {
-            let tracked = StageEvidencePolicy.allTrackedIDs(previous: previous, current: current)
-            let after = captureStageEvidence(reading, phase: "transition", additional: Set(tracked))
-            if let before = stageEvidenceBaseline, before.snapshot == previous {
-                logStageEvidenceComparison(before: before, after: after, ids: tracked)
-            } else {
-                log.write("Stage evidence comparison unavailable reason=baselineMismatch tracked=\(tracked) stageGroupContinuity=unproven")
-            }
-            stageEvidenceBaseline = after
-            report("Stage evidence sampled — no recovery actions")
-            return
-        }
         guard let group = candidates.first else { return }
         if mode == .observe { report("Observed displacement — would merge \(group.sorted())"); return }
         if mode.isDragDiagnostic {
@@ -782,6 +784,45 @@ final class Engine {
             return
         }
         request(group, previous: previous, previousReading: previousReading, reading: reading)
+    }
+
+    // This branch is entered before every recovery/transaction guard. It has
+    // no path to request(), AX actions, input posting or restoration.
+    private func processStageEvidenceReading(_ reading: Reading) {
+        let current = reading.snapshot
+        if let previous = baseline, previous.space != current.space {
+            baseline = current
+            baselineReading = reading
+            log.write("Stage evidence desktop changed oldSpace=\(previous.space) newSpace=\(current.space) baselineReset=true")
+            stageEvidenceBaseline = captureStageEvidence(reading, phase: "spaceReset")
+            report("Desktop changed — evidence baseline reset")
+            return
+        }
+        guard let previous = baseline else {
+            baseline = current
+            baselineReading = reading
+            log.write("Stage evidence baseline space=\(current.space) visible=\(current.visible.sorted()) " +
+                      "groups=\(current.groups.map { $0.sorted() })")
+            stageEvidenceBaseline = captureStageEvidence(reading, phase: "baseline")
+            report("Stage evidence armed — read-only")
+            return
+        }
+        guard previous != current else { baselineReading = reading; return }
+
+        baseline = current
+        baselineReading = reading
+        let tracked = StageEvidencePolicy.trackedIDs(previous: previous, current: current)
+        log.write("Stage evidence transition space=\(current.space) beforeVisible=\(previous.visible.sorted()) " +
+                  "afterVisible=\(current.visible.sorted()) beforeGroups=\(previous.groups.map { $0.sorted() }) " +
+                  "afterGroups=\(current.groups.map { $0.sorted() }) tracked=\(tracked)")
+        let after = captureStageEvidence(reading, phase: "transition", additional: Set(tracked))
+        if let before = stageEvidenceBaseline, before.snapshot == previous {
+            logStageEvidenceComparison(before: before, after: after, ids: tracked)
+        } else {
+            log.write("Stage evidence comparison unavailable reason=baselineMismatch tracked=\(tracked) stageGroupContinuity=unproven")
+        }
+        stageEvidenceBaseline = after
+        report("Stage evidence sampled — no recovery actions")
     }
 
     // Called only before any transaction exists. A hold cannot turn an
