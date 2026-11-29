@@ -20,6 +20,46 @@ struct AXObservationIdentity: Equatable {
     let inputBoundary: TimeInterval
 }
 
+// Metadata only: no titles, contents, screenshots or event payloads.
+struct StripEvidenceCGWindow {
+    let id: WindowID
+    let pid: pid_t?
+    let frame: WindowFrame?
+    let layer: Int?
+    let alpha: Double?
+    let onScreen: Bool?
+
+    var diagnostics: String {
+        let bounds = frame.map { [$0.x, $0.y, $0.width, $0.height] }
+        return "id=\(id):pid=\(String(describing: pid)):frame=\(String(describing: bounds)):" +
+            "layer=\(String(describing: layer)):alpha=\(String(describing: alpha)):onScreen=\(String(describing: onScreen))"
+    }
+}
+
+struct StripEvidenceAXWindow {
+    let element: AXUIElement
+    let numbered: Bool
+    let frame: WindowFrame?
+}
+
+struct StripEvidenceSample {
+    let rows: [StripEvidenceCGWindow]?
+    let ax: [WindowID: StripEvidenceAXWindow]
+    let processLaunch: [WindowID: Date]
+    let tracked: Set<WindowID>
+    let started: TimeInterval
+    let ended: TimeInterval
+    let observationClean: Bool
+}
+
+struct StripEvidenceCapture {
+    let original: Snapshot
+    let group: Set<WindowID>
+    let observation: AXObservationIdentity
+    let sample: StripEvidenceSample
+    let beforeBracketMatches: Bool
+}
+
 struct DragRestorationContext {
     let plan: DragRestorationPlan
     let sourceElements: [WindowID: AXUIElement]
@@ -516,6 +556,230 @@ final class MacStage {
               spaces.current() == expected.space,
               foregroundPID.map({ NSWorkspace.shared.frontmostApplication?.processIdentifier == $0 }) ?? true else { return nil }
         return match
+    }
+
+    // Explicit opt-in measurement. The full CG list is not a stage inventory.
+    // Limit retained metadata to tracked IDs; all rows are used temporarily
+    // only to disambiguate a geometry-based AX mapping.
+    private func evidenceCGRows() -> [StripEvidenceCGWindow]? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements],
+            kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return windows.compactMap { w in
+            guard let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { return nil }
+            let b = w[kCGWindowBounds as String] as? [String: Any]
+            let frame: WindowFrame?
+            if let x = (b?["X"] as? NSNumber)?.doubleValue,
+               let y = (b?["Y"] as? NSNumber)?.doubleValue,
+               let width = (b?["Width"] as? NSNumber)?.doubleValue,
+               let height = (b?["Height"] as? NSNumber)?.doubleValue {
+                frame = WindowFrame(CGRect(x: x, y: y, width: width, height: height))
+            } else { frame = nil }
+            return StripEvidenceCGWindow(id: id,
+                pid: (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, frame: frame,
+                layer: (w[kCGWindowLayer as String] as? NSNumber)?.intValue,
+                alpha: (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
+                onScreen: (w[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue)
+        }
+    }
+
+    // No writes to application state. AX messaging timeout is local to our
+    // client element. Check the cooperative budget before every remote read.
+    private func evidenceAXWindow(_ target: StripEvidenceCGWindow, all: [StripEvidenceCGWindow],
+                                  safe: () -> Bool) -> (StripEvidenceAXWindow?, String) {
+        guard let pid = target.pid, pid > 0, safe() else { return (nil, "ownerOrBudgetUnavailable") }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.10)
+        var raw: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(app, "AXWindows" as CFString, &raw)
+        guard error == .success, let windows = raw as? [AXUIElement] else {
+            return (nil, "AXWindowsError:\(error.rawValue)")
+        }
+        guard windows.count <= 16 else { return (nil, "AXWindowCountLimit:\(windows.count)") }
+        var numbered: [StripEvidenceAXWindow] = []
+        var geometry: [StripEvidenceAXWindow] = []
+        var unknownNumber = false
+        var incompleteGeometry = false
+        for element in windows {
+            guard safe() else { return (nil, "budgetOrAuthorization") }
+            AXUIElementSetMessagingTimeout(element, 0.10)
+            var value: CFTypeRef?
+            let numberError = AXUIElementCopyAttributeValue(element, "AXWindowNumber" as CFString, &value)
+            let number = (value as? NSNumber)?.uint32Value
+            if numberError == .success && number == nil { unknownNumber = true }
+            if numberError != .success && numberError != .attributeUnsupported && numberError != .noValue {
+                unknownNumber = true
+            }
+            if let number, number != target.id { continue }
+            guard safe() else { return (nil, "budgetOrAuthorization") }
+            var owner: pid_t = 0
+            guard AXUIElementGetPid(element, &owner) == .success, owner == pid,
+                  attribute(element, "AXRole") as? String == "AXWindow" else {
+                return (nil, "AXOwnerOrRoleUnavailable")
+            }
+            guard safe() else { return (nil, "budgetOrAuthorization") }
+            // axFrame has two bounded remote attribute reads.
+            let frame = axFrame(element)
+            if number == nil && frame?.isUsable != true { incompleteGeometry = true }
+            let mapped = StripEvidenceAXWindow(element: element, numbered: number == target.id, frame: frame)
+            if number == target.id { numbered.append(mapped) }
+            else if let frame, let cg = target.frame, frame.approximatelyMatches(cg) {
+                geometry.append(mapped)
+            }
+        }
+        guard !unknownNumber else { return (nil, "AXNumberReadIncomplete") }
+        if numbered.count == 1 { return (numbered[0], "numbered") }
+        if numbered.count > 1 { return (nil, "duplicateAXNumber") }
+        guard !incompleteGeometry, geometry.count == 1, let frame = geometry.first?.frame,
+              !all.contains(where: { $0.pid == pid && $0.frame == nil }),
+              all.filter({ $0.pid == pid && ($0.frame?.approximatelyMatches(frame) ?? false) }).count == 1
+        else { return (nil, "geometryMissingOrAmbiguous") }
+        return (geometry[0], "uniqueBidirectionalGeometry")
+    }
+
+    private func stripEvidenceSample(tracked: Set<WindowID>, observation: AXObservationIdentity,
+                                     space: UInt64, phase: String, budget: TimeInterval,
+                                     priority: Set<WindowID> = [],
+                                     log: (String) -> Void) -> StripEvidenceSample {
+        let start = ProcessInfo.processInfo.systemUptime
+        let deadline = start + budget
+        func safe() -> Bool {
+            ProcessInfo.processInfo.systemUptime < deadline && spaces.current() == space &&
+                activeAXObservation() == observation
+        }
+        let all = safe() ? evidenceCGRows() : nil
+        let rows = all?.filter { tracked.contains($0.id) }
+        var ax: [WindowID: StripEvidenceAXWindow] = [:]
+        var launch: [WindowID: Date] = [:]
+        for id in tracked.intersection(priority).sorted() + tracked.subtracting(priority).sorted() {
+            let matches = rows?.filter { $0.id == id } ?? []
+            if matches.count == 1, let row = matches.first, let pid = row.pid {
+                launch[id] = NSRunningApplication(processIdentifier: pid)?.launchDate
+            }
+            guard safe(), let all, matches.count == 1, let row = matches.first else {
+                log("Strip evidence AX phase=\(phase) id=\(id) status=CGOrBudgetOrAuthorizationUnavailable")
+                continue
+            }
+            let (mapped, status) = evidenceAXWindow(row, all: all, safe: safe)
+            if let mapped { ax[id] = mapped }
+            let frame = mapped?.frame.map { [$0.x, $0.y, $0.width, $0.height] }
+            log("Strip evidence AX phase=\(phase) id=\(id) status=\(status) " +
+                "frame=\(String(describing: frame)) processLaunch=\(String(describing: launch[id]))")
+        }
+        let clean = spaces.current() == space && activeAXObservation() == observation
+        let end = ProcessInfo.processInfo.systemUptime
+        log("Strip evidence sample phase=\(phase) startUptime=\(start) endUptime=\(end) " +
+            "elapsed=\(end-start) budget=\(budget) budgetExceeded=\(end > deadline) " +
+            "observationClean=\(clean) tracked=\(tracked.sorted()) cgAvailable=\(rows != nil) " +
+            "CGrows=\(String(describing: rows?.map { $0.diagnostics }))")
+        return StripEvidenceSample(rows: rows, ax: ax, processLaunch: launch, tracked: tracked,
+                                   started: start, ended: end, observationClean: clean)
+    }
+
+    func captureStripEvidence(original: Snapshot, group: Set<WindowID>,
+                              observation: AXObservationIdentity, log: (String) -> Void) -> StripEvidenceCapture? {
+        let tracked = original.groups.subtracting([group]).reduce(into: Set<WindowID>()) { $0.formUnion($1) }
+        guard !tracked.isEmpty, tracked.count <= 8 else {
+            log("Strip evidence before skipped trackedCount=\(tracked.count) limit=8")
+            return nil
+        }
+        log("Strip evidence begin observerID=\(observation.observer) inputBoundaryUptime=\(observation.inputBoundary) " +
+            "source=\(group.sorted()) unrelated=\(original.groups.subtracting([group]).map { $0.sorted() })")
+        let before = read()
+        let sample = stripEvidenceSample(tracked: tracked, observation: observation, space: original.space,
+                                        phase: "beforeAX", budget: 0.8, log: log)
+        let after = read()
+        let bracketMatches = before?.snapshot == original && after?.snapshot == original
+        log("Strip evidence before bracketMatchesOriginal=\(bracketMatches) " +
+            "beforeReadAvailable=\(before != nil) afterReadAvailable=\(after != nil)")
+        return StripEvidenceCapture(original: original, group: group, observation: observation,
+                                    sample: sample, beforeBracketMatches: bracketMatches)
+    }
+
+    func finishStripEvidence(_ capture: StripEvidenceCapture, refused: Snapshot, log: (String) -> Void) {
+        let originalUnrelated = capture.original.groups.subtracting([capture.group])
+        let removed = originalUnrelated.subtracting(refused.groups)
+        let priority = removed.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
+        let before = read()
+        let sample = stripEvidenceSample(tracked: capture.sample.tracked, observation: capture.observation,
+                                        space: capture.original.space, phase: "afterRefusal", budget: 1.2,
+                                        priority: priority, log: log)
+        let after = read()
+        let bracketMatches = before?.snapshot == refused && after?.snapshot == refused
+        let clean = capture.sample.observationClean && sample.observationClean &&
+            activeAXObservation() == capture.observation
+        log("Strip evidence comparison observerID=\(capture.observation.observer) " +
+            "beforeBracketMatches=\(capture.beforeBracketMatches) bracketMatchesRefusal=\(bracketMatches) observationClean=\(clean) " +
+            "removedGroups=\(removed.map { $0.sorted() }) authorizationUse=none")
+        for id in capture.sample.tracked.sorted() {
+            let oldRows = capture.sample.rows?.filter { $0.id == id }
+            let newRows = sample.rows?.filter { $0.id == id }
+            let oldPID = oldRows?.first?.pid, newPID = newRows?.first?.pid
+            let ownerMatches = oldPID.flatMap { old in newPID.map { old == $0 } }
+            let processMatches = capture.sample.processLaunch[id].flatMap { old in
+                sample.processLaunch[id].map { old == $0 }
+            }
+            let oldAX = capture.sample.ax[id], newAX = sample.ax[id]
+            let axMatches = oldAX.flatMap { old in newAX.map { CFEqual(old.element, $0.element) } }
+            let identity = StripEvidenceIdentity.classify(beforeCount: oldRows?.count, afterCount: newRows?.count,
+                ownerMatches: ownerMatches, processMatches: processMatches, axMatches: axMatches,
+                numberedBoth: oldAX?.numbered == true && newAX?.numbered == true)
+            let oldFrame = oldRows?.first?.frame
+            let newFrame = newRows?.first?.frame
+            let frameMatches = oldFrame.flatMap { old in newFrame.map { old.approximatelyMatches($0) } }
+            log("Strip evidence identity id=\(id) status=\(identity.rawValue) " +
+                "inRefusedVisible=\(refused.visible.contains(id)) " +
+                "inRefusedStrip=\(refused.groups.contains { $0.contains(id) }) " +
+                "beforePID=\(String(describing: oldPID)) afterPID=\(String(describing: newPID)) " +
+                "processMatches=\(String(describing: processMatches)) axCFEqual=\(String(describing: axMatches)) " +
+                "cgFrameMatches=\(String(describing: frameMatches)) beforeBracketMatches=\(capture.beforeBracketMatches) bracketMatches=\(bracketMatches) " +
+                "observationClean=\(clean) stageGroupContinuity=unproven")
+        }
+        inspectStripEvidenceTree(observation: capture.observation, space: capture.original.space, log: log)
+    }
+
+    // Best-effort AX inventory beyond recognized actionable strip buttons.
+    // An incomplete scan, or absence of an ID, is never proof of absence.
+    private func inspectStripEvidenceTree(observation: AXObservationIdentity, space: UInt64,
+                                          log: (String) -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
+        let deadline = start + 0.8
+        guard let root = root() else { log("Strip evidence AX tree rootUnavailable=true"); return }
+        var stack: [(AXUIElement, Int)] = [(root, 0)]
+        var visited = 0
+        var found: [String] = []
+        var childrenFailures = 0
+        var idReadFailures = 0
+        var truncated = false
+        func safe() -> Bool {
+            ProcessInfo.processInfo.systemUptime < deadline && spaces.current() == space &&
+                activeAXObservation() == observation
+        }
+        while let (element, depth) = stack.popLast() {
+            guard visited < 80, depth <= 16, safe() else { truncated = true; break }
+            visited += 1
+            var raw: CFTypeRef?
+            let error = AXUIElementCopyAttributeValue(element, "AXWindowsIDs" as CFString, &raw)
+            if error == .success, let values = raw as? [NSNumber] {
+                let group = Set(values.map(\.uint32Value).filter { $0 != 0 })
+                if !group.isEmpty {
+                    guard safe() else { truncated = true; break }
+                    let role = attribute(element, "AXRole") as? String ?? "unknown"
+                    guard safe() else { truncated = true; break }
+                    let actionable = actions(element).contains("AXAddToStage")
+                    found.append("depth=\(depth):role=\(role):addToStage=\(actionable):ids=\(group.sorted())")
+                }
+            } else if error != .attributeUnsupported && error != .noValue { idReadFailures += 1 }
+            guard safe() else { truncated = true; break }
+            var children: CFTypeRef?
+            let childError = AXUIElementCopyAttributeValue(element, "AXChildren" as CFString, &children)
+            if childError == .success, let elements = children as? [AXUIElement] {
+                stack.append(contentsOf: elements.map { ($0, depth + 1) })
+            } else if childError != .attributeUnsupported && childError != .noValue { childrenFailures += 1 }
+        }
+        log("Strip evidence AX tree visited=\(visited) truncated=\(truncated) " +
+            "childrenFailures=\(childrenFailures) idReadFailures=\(idReadFailures) " +
+            "startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
+            "observedIDNodes=\(found) fullStageInventory=unproven authorizationUse=none")
     }
 
     func add(_ ids: Set<WindowID>, expected: Snapshot,

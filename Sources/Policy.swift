@@ -176,6 +176,25 @@ struct RecoveryRestorationScope {
 
 // Residual AX recovery is limited to descendants of the first exact group.
 // The original expectation and already verified members never shrink.
+// Diagnostic classifications only. Never consumed by recovery authorization.
+enum StripEvidenceIdentity: String {
+    case sameNumberedAX, sameGeometryMappedAX, sameCGOwnerOnly
+    case cgUnavailable, cgMissing, cgAmbiguous, ownerChanged, processChanged, axIdentityChanged
+
+    static func classify(beforeCount: Int?, afterCount: Int?, ownerMatches: Bool?,
+                         processMatches: Bool?, axMatches: Bool?, numberedBoth: Bool) -> Self {
+        guard let beforeCount, let afterCount else { return .cgUnavailable }
+        if beforeCount == 0 || afterCount == 0 { return .cgMissing }
+        guard beforeCount == 1, afterCount == 1 else { return .cgAmbiguous }
+        guard let ownerMatches else { return .cgUnavailable }
+        guard ownerMatches else { return .ownerChanged }
+        if processMatches == false { return .processChanged }
+        if axMatches == false { return .axIdentityChanged }
+        if axMatches == true { return numberedBoth ? .sameNumberedAX : .sameGeometryMappedAX }
+        return .sameCGOwnerOnly
+    }
+}
+
 enum ResidualAXPolicy {
     static let requestLimit = 4
     static let requestAge: TimeInterval = 6

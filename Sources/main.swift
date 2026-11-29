@@ -4,12 +4,12 @@ import CoreGraphics
 import Foundation
 
 enum Mode: String {
-    case paused, observe, preserve, preserveWithShiftClick, preserveWithDrag, dragDiagnostic, dragInterruptionTest, dragWitnessOnly
+    case paused, observe, preserve, preserveWithShiftClick, preserveWithDrag, preserveWithStripEvidence, dragDiagnostic, dragInterruptionTest, dragWitnessOnly
 
     var usesGesture: Bool {
-        self == .preserveWithShiftClick || self == .preserveWithDrag || isDragDiagnostic
+        self == .preserveWithShiftClick || usesDrag
     }
-    var usesDrag: Bool { self == .preserveWithDrag || isDragDiagnostic }
+    var usesDrag: Bool { self == .preserveWithDrag || self == .preserveWithStripEvidence || isDragDiagnostic }
     var isDragDiagnostic: Bool { self == .dragDiagnostic || self == .dragInterruptionTest || self == .dragWitnessOnly }
     var diagnosticTiming: DiagnosticDragTiming { (self == .dragInterruptionTest || self == .dragWitnessOnly) ? .interruptionTest : .standard }
     var recoveryStrategy: RecoveryStrategy { isDragDiagnostic ? .dragDiagnostic : .accessibilityFirst }
@@ -75,6 +75,7 @@ struct Transaction {
     var nextPendingLogAt: TimeInterval = 0
     var residual: ResidualAXChain? = nil
     var axObservationIdentity: AXObservationIdentity? = nil
+    var stripEvidence: StripEvidenceCapture? = nil
 }
 
 final class Engine {
@@ -562,6 +563,7 @@ final class Engine {
                           "scopeAvailable=\(scope != nil) contextAvailable=\(tx.dragRestoration != nil) " +
                           "routeAX=\(viaAX) routeDrag=\(viaDrag)")
             }
+            var collectRefusalEvidence = false
             // Only an uninterrupted AX route may continue a split group.
             // Drag and diagnostic routes remain terminal on partial membership.
             if !mode.recoveryStrategy.isOneShot, viaAX, restorationResult?.complete == true,
@@ -616,6 +618,7 @@ final class Engine {
                     requestResidual(next, tx: tx, chain: chain, reading: progressReading)
                     return
                 }
+                collectRefusalEvidence = mode == .preserveWithStripEvidence && decision.scope == .unrelatedStripChanged
                 log.write("Residual AX stopped verifiedWindows=\(chain.verified.sorted()) " +
                           "missing=\(chain.original.plan.group.subtracting(chain.verified).sorted()) " +
                           "complete=false noFurtherMutation=true reasons=\(decision.reasons) " +
@@ -636,6 +639,13 @@ final class Engine {
                        : restorationResult?.complete == true
                            ? "Partial recovery — returned windows repaired; missing windows remain"
                            : "Partial recovery — missing windows; restoration incomplete")
+                if collectRefusalEvidence, let capture = tx.stripEvidence {
+                    // The continuation has already been refused. No sample
+                    // result is used to authorize any mutation; discard the
+                    // baseline after diagnostic reads rather than use stale data.
+                    mac.finishStripEvidence(capture, refused: progressReading.snapshot, log: log.write)
+                    reset()
+                }
                 return
             }
             if mode.recoveryStrategy.isOneShot {
@@ -918,7 +928,7 @@ final class Engine {
             foreground: nil, fallback: nil, fallbackReason: "residualAXOnly",
             attempted: tx.attempted.union([group]), previousReading: tx.previousReading,
             dragRestoration: context, axAcceptedAt: acceptedAt, residual: chain,
-            axObservationIdentity: chain.observation)
+            axObservationIdentity: chain.observation, stripEvidence: tx.stripEvidence)
         log.write("Residual AX accepted group=\(group.sorted()) awaitingVerification=true")
         stabilizer.reset()
         report("Residual AX requested — verifying")
@@ -1003,6 +1013,11 @@ final class Engine {
         }
         log.write("AX original authorization group=\(group.sorted()) inputBoundaryUptime=\(observation.inputBoundary) " +
                   "generation=\(appliedGeneration) observerID=\(observation.observer)")
+        let stripEvidence = mode == .preserveWithStripEvidence
+            ? mac.captureStripEvidence(original: snapshot, group: group, observation: observation, log: log.write)
+            : nil
+        // The ordinary fresh snapshot, identity, observer and deadline checks
+        // inside add() are still performed after all diagnostic reads.
         let result = mac.add(group, expected: snapshot, context: context, originalObservation: observation)
         guard result == .success else {
             transaction = nil; baseline = nil; stabilizer.reset()
@@ -1020,7 +1035,7 @@ final class Engine {
                                   fallbackReason: reason, attempted: attempted.union([group]),
                                   previousReading: previousReading,
                                   dragRestoration: context, axAcceptedAt: acceptedAt,
-                                  axObservationIdentity: observation)
+                                  axObservationIdentity: observation, stripEvidence: stripEvidence)
         log.write("AXAddToStage accepted group=\(group.sorted()); awaiting verification")
         log.write("Fallback setup mode=\(mode.rawValue) reason=\(reason) initialPID=\(String(describing: foreground?.initialPID)) owners=\(owners.sorted()) group=\(group.sorted())")
         stabilizer.reset()
@@ -1046,6 +1061,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                           (.paused, "Pause (native behavior)", #selector(pause)),
                                           (.preserveWithShiftClick, "Preserve with Shift-click fallback (experimental)", #selector(preserveWithShiftClick)),
                                           (.preserveWithDrag, "Preserve with drag fallback (no Shift, experimental)", #selector(preserveWithDrag)),
+                                          (.preserveWithStripEvidence, "Preserve with drag + strip evidence (diagnostic)", #selector(preserveWithStripEvidence)),
                                           (.dragDiagnostic, "Drag diagnostic only (no AXAddToStage, one attempt)", #selector(dragDiagnostic)),
                                           (.dragInterruptionTest, "Drag interruption test (8-second wait, experimental)", #selector(dragInterruptionTest)),
                                           (.dragWitnessOnly, "Input witness test (8-second wait, no recovery)", #selector(dragWitnessOnly))] {
@@ -1089,6 +1105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func preserve() { select(.preserve) }
     @objc private func preserveWithShiftClick() { select(.preserveWithShiftClick) }
     @objc private func preserveWithDrag() { select(.preserveWithDrag) }
+    @objc private func preserveWithStripEvidence() { select(.preserveWithStripEvidence) }
     @objc private func dragDiagnostic() { select(.dragDiagnostic) }
     @objc private func dragInterruptionTest() { select(.dragInterruptionTest) }
     @objc private func dragWitnessOnly() { select(.dragWitnessOnly) }

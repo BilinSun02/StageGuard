@@ -417,6 +417,23 @@ check(holdBounce.observe(current: sparseRecovered, now: 101, safe: true, identit
       holdBounce.observe(current: sparseRecovered, now: 102, safe: true, identitiesMatch: true,
       readingPID: 1392, livePID: 1392) == .waiting, "empty strip bounce resets stable candidate streak")
 
+
+func stripIdentity(_ before: Int? = 1, _ after: Int? = 1, owner: Bool? = true,
+                   process: Bool? = true, ax: Bool? = true, numbered: Bool = true) -> StripEvidenceIdentity {
+    StripEvidenceIdentity.classify(beforeCount: before, afterCount: after, ownerMatches: owner,
+                                   processMatches: process, axMatches: ax, numberedBoth: numbered)
+}
+check(stripIdentity() == .sameNumberedAX, "strip evidence same numbered retained AX identity")
+check(stripIdentity(numbered: false) == .sameGeometryMappedAX, "strip evidence geometry mapping distinguished")
+check(stripIdentity(ax: nil) == .sameCGOwnerOnly, "CG owner alone cannot establish AX identity")
+check(stripIdentity(nil, 1) == .cgUnavailable, "unavailable CG list is not absence")
+check(stripIdentity(1, 0) == .cgMissing, "missing row separately classified")
+check(stripIdentity(1, 2) == .cgAmbiguous, "duplicate CG rows ambiguous")
+check(stripIdentity(owner: nil) == .cgUnavailable, "unknown owner cannot establish continuity")
+check(stripIdentity(owner: false) == .ownerChanged, "PID change classified")
+check(stripIdentity(process: false) == .processChanged, "process launch change overrides equal AX result")
+check(stripIdentity(ax: false) == .axIdentityChanged, "different retained AX identity classified")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])
