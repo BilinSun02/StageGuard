@@ -50,7 +50,7 @@ struct ResidualAXChain {
 // remain live until a stable candidate is handed to the existing request path.
 struct PendingEmptyStripTransition {
     var policy: EmptyStripTransitionHold
-    let anchor: Reading
+    let anchorOwners: [WindowID: Int32]
     let observation: AXObservationIdentity?
     let generation: UInt64
 }
@@ -736,8 +736,18 @@ final class Engine {
         }
         if emptyStripTransition == nil {
             guard EmptyStripTransitionHold.needed(previous: previous, current: current) else { return false }
-            let owners = Set(reading.windows.map(\.pid))
-            let oldOwners = Set(originalReading.windows.map(\.pid))
+            let destinationIDs = current.visible.subtracting(previous.visible)
+            guard let originalOwners = EmptyStripTransitionHold.ownerMap(visible: previous.visible,
+                        windows: originalReading.windows.map { ($0.id, $0.pid) }),
+                  let anchorOwners = EmptyStripTransitionHold.ownerMap(visible: current.visible,
+                        windows: reading.windows.map { ($0.id, $0.pid) }),
+                  EmptyStripTransitionHold.initialOwnersMatch(previous: originalOwners, anchor: anchorOwners) else {
+                abandon("initialWindowIdentityAmbiguous"); return true
+            }
+            // A source lingering in the first sample is not a destination
+            // owner. Permit only the original foreground lag already allowed.
+            let owners = Set(destinationIDs.compactMap { anchorOwners[$0] })
+            let oldOwners = Set(originalOwners.values)
             let initial = reading.foregroundPID
             guard !owners.isEmpty,
                   initial.map({ owners.contains($0) || oldOwners.contains($0) }) ?? true else {
@@ -755,19 +765,22 @@ final class Engine {
             let deadline = readStarted + stripAvailability.gracePeriod
             let policy = EmptyStripTransitionHold(previous: previous, anchor: current, owners: owners,
                 initialPID: initial, deadline: deadline)
-            emptyStripTransition = PendingEmptyStripTransition(policy: policy, anchor: reading,
+            emptyStripTransition = PendingEmptyStripTransition(policy: policy, anchorOwners: anchorOwners,
                 observation: observation, generation: generation)
             log.write("Empty-strip transition held before=\(previous.visible.sorted()) anchor=\(current.visible.sorted()) " +
-                      "lost=\(previous.visible.subtracting(current.visible).sorted()) previousStrip=\(previous.groups.map { $0.sorted() }) " +
+                      "destinationIDs=\(destinationIDs.sorted()) transientSource=\(current.visible.intersection(previous.visible).sorted()) " +
+                      "destinationOwners=\(owners.sorted()) lost=\(previous.visible.subtracting(current.visible).sorted()) previousStrip=\(previous.groups.map { $0.sorted() }) " +
                       "deadlineUptime=\(deadline) inputBoundaryUptime=\(String(describing: observation?.inputBoundary)) " +
                       "observerID=\(String(describing: observation?.observer)) generation=\(generation)")
             stabilizer.reset()
         }
         guard var hold = emptyStripTransition else { return true }
-        let identityMatches = reading.windows.count == hold.anchor.windows.count &&
-            reading.windows.allSatisfy { window in
-                hold.anchor.windows.filter { $0.id == window.id && $0.pid == window.pid }.count == 1
-            }
+        let currentOwners = EmptyStripTransitionHold.ownerMap(visible: current.visible,
+            windows: reading.windows.map { ($0.id, $0.pid) })
+        let identityMatches = currentOwners.map {
+            EmptyStripTransitionHold.remainingOwnersMatch(anchor: hold.anchorOwners, current: $0)
+        } ?? false
+        let previousVisible = hold.policy.lastVisible
         let authorization = mode == .observe ||
             (hold.observation != nil && mac.activeAXObservation() == hold.observation)
         let live = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -777,6 +790,10 @@ final class Engine {
             identitiesMatch: identityMatches, readingPID: reading.foregroundPID, livePID: live)
         log.write("Empty-strip transition sample uptime=\(checkedAt) decision=\(decision) " +
                   "observerMatches=\(authorization) identitiesMatch=\(identityMatches) " +
+                  "destinationIDs=\(hold.policy.destinationIDs.sorted()) " +
+                  "removedVisible=\(previousVisible.subtracting(current.visible).sorted()) " +
+                  "addedVisible=\(current.visible.subtracting(previousVisible).sorted()) " +
+                  "lost=\(previous.visible.subtracting(current.visible).sorted()) " +
                   "visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) " +
                   "readingPID=\(String(describing: reading.foregroundPID)) livePID=\(String(describing: live))")
         switch decision {

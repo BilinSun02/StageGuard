@@ -452,6 +452,111 @@ check(StripEvidenceNumber.resolve(attribute: nil, spi: 576).id == 576 &&
       StripEvidenceNumber.resolve(attribute: nil, spi: 576).label == "privateSPI",
       "private mapping reports its actual provenance")
 
+
+// R19b: source 161 lingers in the first mixed visible sample.
+let mixedBefore = s([161,879,940], [[221],[1281],[1099],[576]])
+let mixedAnchor = s([161,1281])
+let mixedSettled = s([1281], [[161,879,940],[576],[1099],[221]])
+func mixedHold(initialPID: Int32? = 7007) -> EmptyStripTransitionHold {
+    EmptyStripTransitionHold(previous: mixedBefore, anchor: mixedAnchor,
+        owners: [7007], initialPID: initialPID, deadline: 103)
+}
+func mixedSample(_ hold: inout EmptyStripTransitionHold, _ current: Snapshot,
+                 _ now: TimeInterval, safe: Bool = true, identities: Bool = true,
+                 pid: Int32? = 7007) -> EmptyStripTransitionHold.Decision {
+    hold.observe(current: current, now: now, safe: safe, identitiesMatch: identities,
+                 readingPID: pid, livePID: pid)
+}
+var mixed = mixedHold()
+check(mixed.destinationIDs == [1281] && mixed.lastVisible == [161,1281],
+      "R19b freezes only newly visible destination IDs")
+check(mixedSample(&mixed, mixedAnchor, 100) == .waiting,
+      "mixed empty strip remains pending")
+check(mixedSample(&mixed, mixedSettled, 100.45) == .waiting && mixed.lastVisible == [1281],
+      "first monotonic contraction is accepted but cannot authorize")
+check(mixedSample(&mixed, mixedSettled, 100.9) == .ready([161,879,940]),
+      "second coherent sample recovers full original source group")
+var mixedIncomplete = mixedHold()
+let contractedEmpty = s([1281])
+check(mixedSample(&mixedIncomplete, contractedEmpty, 100.45) == .waiting &&
+      mixedSample(&mixedIncomplete, s([1281], [[879,940]]), 100.9) == .waiting &&
+      mixedSample(&mixedIncomplete, mixedSettled, 101.35) == .waiting &&
+      mixedSample(&mixedIncomplete, mixedSettled, 101.8) == .ready([161,879,940]),
+      "contracted source must be completely accounted for before two stable samples")
+var mixedStillVisible = mixedHold()
+let coherentMixed = s([161,1281], [[879,940]])
+check(mixedSample(&mixedStillVisible, coherentMixed, 100.45) == .waiting &&
+      mixedSample(&mixedStillVisible, coherentMixed, 100.9) == .waiting,
+      "mixed initial anchor cannot authorize a partial handoff while source remains visible")
+check(mixedSample(&mixedStillVisible, coherentMixed, 103) == .refused("deadline"),
+      "persistent mixed anchor expires without mutation")
+var mixedLoss = mixedHold()
+check(mixedSample(&mixedLoss, s([161], [[879,940],[1281]]), 100.45) == .refused("destinationChanged"),
+      "actual destination loss refuses")
+var mixedReplacement = mixedHold()
+check(mixedSample(&mixedReplacement, s([161,777], [[879,940],[1281]]), 100.45) == .refused("destinationChanged"),
+      "replacement destination refuses")
+var mixedNew = mixedHold()
+check(mixedSample(&mixedNew, s([1281,777], [[161,879,940]]), 100.45) == .refused("destinationChanged"),
+      "new arrival refuses even when true destination remains")
+var mixedReappear = mixedHold()
+check(mixedSample(&mixedReappear, mixedSettled, 100.45) == .waiting &&
+      mixedSample(&mixedReappear, mixedAnchor, 100.9) == .refused("destinationChanged"),
+      "contracted source cannot reappear")
+var mixedOldReturn = mixedHold()
+check(mixedSample(&mixedOldReturn, s([879,1281], [[161,940]]), 100.45) == .refused("destinationChanged"),
+      "originally absent source cannot appear")
+var mixedInput = mixedHold()
+check(mixedSample(&mixedInput, mixedSettled, 100.45, safe: false) == .refused("inputOrCancellation"),
+      "contraction cannot bypass input or generation veto")
+var mixedPID = mixedHold()
+check(mixedSample(&mixedPID, mixedSettled, 100.45, identities: false) == .refused("destinationChanged"),
+      "contraction cannot bypass destination PID check")
+var mixedSpace = mixedHold()
+check(mixedSample(&mixedSpace, s([1281], [[161,879,940]], space: 2), 100.45) == .refused("destinationChanged"),
+      "contraction cannot cross Spaces")
+var mixedBadGroup = mixedHold()
+check(mixedSample(&mixedBadGroup, s([1281], [[161,879,940,221]]), 100.45) == .refused("mixedSourceGroup"),
+      "contracted source cannot be grouped with unrelated IDs")
+var mixedDuplicateGroup = mixedHold()
+check(mixedSample(&mixedDuplicateGroup, s([1281], [[161,879],[161,940]]), 100.45) == .refused("ambiguousStrip"),
+      "contracted source cannot belong to overlapping groups")
+var mixedForeground = mixedHold()
+check(mixedSample(&mixedForeground, mixedSettled, 100.45, pid: 1505) == .refused("foregroundChanged"),
+      "old source PID is not a destination owner after pinning")
+var mixedLag = mixedHold(initialPID: 1505)
+check(mixedSample(&mixedLag, mixedAnchor, 100, pid: 1505) == .waiting &&
+      mixedSample(&mixedLag, mixedSettled, 100.45, pid: 1505) == .waiting &&
+      mixedSample(&mixedLag, mixedSettled, 100.9) == .waiting &&
+      mixedSample(&mixedLag, mixedSettled, 101.35) == .ready([161,879,940]),
+      "original source foreground lag is permitted but never authorizes")
+let originalOwnerMap = EmptyStripTransitionHold.ownerMap(visible: mixedBefore.visible,
+    windows: [(161,1505),(879,6351),(940,1506)])!
+let mixedOwnerMap = EmptyStripTransitionHold.ownerMap(visible: mixedAnchor.visible,
+    windows: [(161,1505),(1281,7007)])!
+let settledOwnerMap = EmptyStripTransitionHold.ownerMap(visible: mixedSettled.visible,
+    windows: [(1281,7007)])!
+check(EmptyStripTransitionHold.initialOwnersMatch(previous: originalOwnerMap, anchor: mixedOwnerMap),
+      "lingering source identity agrees with original capture")
+check(!EmptyStripTransitionHold.initialOwnersMatch(previous: originalOwnerMap, anchor: [161:999,1281:7007]),
+      "lingering source PID change refuses initial capture")
+check(EmptyStripTransitionHold.remainingOwnersMatch(anchor: mixedOwnerMap, current: settledOwnerMap),
+      "identity comparison accepts only retained rows after contraction")
+check(!EmptyStripTransitionHold.remainingOwnersMatch(anchor: mixedOwnerMap, current: [1281:999]),
+      "real destination PID replacement refuses")
+check(!EmptyStripTransitionHold.remainingOwnersMatch(anchor: mixedOwnerMap, current: [161:999,1281:7007]),
+      "still visible source PID replacement refuses")
+check(!EmptyStripTransitionHold.remainingOwnersMatch(anchor: mixedOwnerMap, current: [1281:7007,777:7007]),
+      "unrecognized ID refuses even under same destination PID")
+check(EmptyStripTransitionHold.ownerMap(visible: [1281], windows: [(1281,7007),(1281,7007)]) == nil,
+      "duplicate window rows refuse")
+check(EmptyStripTransitionHold.ownerMap(visible: [161,1281], windows: [(1281,7007)]) == nil,
+      "missing window row refuses")
+check(EmptyStripTransitionHold.ownerMap(visible: [1281], windows: [(1281,0)]) == nil,
+      "invalid PID refuses")
+check(EmptyStripTransitionHold.ownerMap(visible: [1281], windows: [(1281,7007),(161,1505)]) == nil,
+      "unexpected CG row refuses")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])

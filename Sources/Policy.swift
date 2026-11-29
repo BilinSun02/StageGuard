@@ -469,7 +469,9 @@ struct EmptyStripTransitionHold {
     }
     let previous: Snapshot
     let anchor: Snapshot
+    let destinationIDs: Set<WindowID>
     let deadline: TimeInterval
+    private(set) var lastVisible: Set<WindowID>
     private var gate: ForegroundGate
     private var stabilizer = Stabilizer()
 
@@ -479,10 +481,30 @@ struct EmptyStripTransitionHold {
             !current.visible.subtracting(previous.visible).isEmpty
     }
 
+    // Reject incomplete/duplicate CG identities; never silently collapse rows.
+    static func ownerMap(visible: Set<WindowID>, windows: [(WindowID, Int32)]) -> [WindowID: Int32]? {
+        var result: [WindowID: Int32] = [:]
+        for (id, pid) in windows {
+            guard id != 0, pid > 0, visible.contains(id), result[id] == nil else { return nil }
+            result[id] = pid
+        }
+        return Set(result.keys) == visible ? result : nil
+    }
+
+    static func initialOwnersMatch(previous: [WindowID: Int32], anchor: [WindowID: Int32]) -> Bool {
+        anchor.allSatisfy { id, pid in previous[id].map { $0 == pid } ?? true }
+    }
+
+    static func remainingOwnersMatch(anchor: [WindowID: Int32], current: [WindowID: Int32]) -> Bool {
+        current.allSatisfy { id, pid in anchor[id] == pid }
+    }
+
     init(previous: Snapshot, anchor: Snapshot, owners: Set<Int32>,
          initialPID: Int32?, deadline: TimeInterval) {
         self.previous = previous
         self.anchor = anchor
+        self.destinationIDs = anchor.visible.subtracting(previous.visible)
+        self.lastVisible = anchor.visible
         self.deadline = deadline
         gate = ForegroundGate(owners: owners, initialPID: initialPID)
     }
@@ -491,12 +513,21 @@ struct EmptyStripTransitionHold {
                           identitiesMatch: Bool, readingPID: Int32?, livePID: Int32?) -> Decision {
         guard safe else { return .refused("inputOrCancellation") }
         guard now.isFinite, deadline.isFinite, now < deadline else { return .refused("deadline") }
-        guard current.space == anchor.space, current.visible == anchor.visible,
+        // Freeze newly visible destination IDs. Only old source IDs still
+        // visible in the first sample may disappear, never return. Any
+        // destination loss, new arrival, Space or owner change still refuses.
+        guard current.space == anchor.space, !destinationIDs.isEmpty,
+              destinationIDs.isSubset(of: current.visible),
+              current.visible.isSubset(of: lastVisible),
               identitiesMatch else { return .refused("destinationChanged") }
         gate.observe(readingPID)
         gate.observe(livePID)
         guard gate.state != .cancelled else { return .refused("foregroundChanged") }
-        let lost = previous.visible.subtracting(anchor.visible)
+        let lost = previous.visible.subtracting(current.visible)
+        if current.visible != lastVisible {
+            stabilizer.reset()
+            lastVisible = current.visible
+        }
         var accounted = Set<WindowID>()
         var seen = Set<WindowID>()
         for group in current.groups {
@@ -508,7 +539,11 @@ struct EmptyStripTransitionHold {
                 accounted.formUnion(group)
             }
         }
-        guard accounted == lost, let first = MergePolicy.candidates(previous: previous, current: current).first,
+        // For a mixed initial anchor, do not authorize while any original
+        // source is still visible: its eventual role is not established.
+        // Require full source displacement and two coherent snapshots.
+        guard current.visible == destinationIDs,
+              accounted == lost, let first = MergePolicy.candidates(previous: previous, current: current).first,
               let pid = gate.pinnedPID, readingPID == pid, livePID == pid else {
             stabilizer.reset()
             return .waiting
