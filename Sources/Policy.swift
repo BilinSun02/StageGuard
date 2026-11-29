@@ -181,6 +181,55 @@ enum ResidualAXPolicy {
     static let requestAge: TimeInterval = 6
     static let verificationAge: TimeInterval = 10
 
+    enum Progress: String {
+        case strict, terminalUnrelatedStripDelta
+        case invalidOriginal, changedSpace, invalidReturnedMembers, changedVisible
+        case ambiguousStrip, mixedResidual, unaccountedMissing, unrelatedStripChanged
+
+        var permitsRepair: Bool { self == .strict || self == .terminalUnrelatedStripDelta }
+    }
+
+    // A terminal repair is not authorization for another grouping request.
+    // Permit only a fully returned original group and a whole-group strip
+    // availability delta. Never tolerate regrouping of shared unrelated IDs.
+    static func progress(original: DragRestorationPlan, started: Snapshot,
+                         current: Snapshot, verified: Set<WindowID>,
+                         returned: Set<WindowID>, pending: Set<WindowID>) -> Progress {
+        guard DragRestorationPolicy.isValid(original), started.space == original.space,
+              started.groups.contains(original.group), started.visible.isDisjoint(with: original.group),
+              original.expectedVisible == started.visible.union(original.group) else { return .invalidOriginal }
+        guard current.space == original.space else { return .changedSpace }
+        guard verified.isSubset(of: original.group), !verified.isEmpty,
+              !pending.isEmpty, pending.isSubset(of: original.group.subtracting(verified)),
+              !returned.isEmpty, returned.isSubset(of: pending) else { return .invalidReturnedMembers }
+        let present = verified.union(returned)
+        guard current.visible == started.visible.union(present) else { return .changedVisible }
+        let missing = original.group.subtracting(present)
+        let unrelatedBefore = started.groups.subtracting([original.group])
+        var residual = Set<Set<WindowID>>()
+        var seen = Set<WindowID>()
+        for group in current.groups {
+            guard !group.isEmpty, group.isDisjoint(with: current.visible),
+                  seen.isDisjoint(with: group) else { return .ambiguousStrip }
+            seen.formUnion(group)
+            if !group.isDisjoint(with: original.group) {
+                guard group.isSubset(of: missing) else { return .mixedResidual }
+                residual.insert(group)
+            }
+        }
+        let accounted = residual.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
+        guard accounted == missing else { return .unaccountedMissing }
+        let unrelatedNow = current.groups.subtracting(residual)
+        if unrelatedNow == unrelatedBefore { return .strict }
+        guard missing.isEmpty else { return .unrelatedStripChanged }
+        let removed = unrelatedBefore.subtracting(unrelatedNow)
+        let added = unrelatedNow.subtracting(unrelatedBefore)
+        let removedIDs = removed.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
+        let addedIDs = added.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
+        guard removedIDs.isDisjoint(with: addedIDs) else { return .unrelatedStripChanged }
+        return .terminalUnrelatedStripDelta
+    }
+
     static func consistent(original: DragRestorationPlan, started: Snapshot,
                            current: Snapshot, verified: Set<WindowID>) -> Bool {
         guard DragRestorationPolicy.isValid(original),

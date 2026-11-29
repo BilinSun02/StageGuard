@@ -230,6 +230,86 @@ check(residualNext(safe: false) == nil, "input cancellation or failed scope veto
 check(!ResidualAXPolicy.consistent(original: residualPlan, started: residualStarted,
       current: residualPartial, verified: [161,452]), "cumulative verification cannot mask missing membership")
 
+
+let settingsDestination = WindowGeometry(id: 139, pid: 1451,
+    frame: WindowFrame(CGRect(x: 150, y: 60, width: 723, height: 625)))
+let settingsPlan = DragRestorationPlan(space: 1, group: [161,452], expectedVisible: [139,161,452],
+    originalWindows: [161: residualTerminal, 452: residualText], destination: settingsDestination)
+let settingsStarted = s([139], [[161,452],[674],[711,728]])
+func finalProgress(_ current: Snapshot, returned: Set<WindowID> = [161],
+                   pending: Set<WindowID> = [161]) -> ResidualAXPolicy.Progress {
+    ResidualAXPolicy.progress(original: settingsPlan, started: settingsStarted, current: current,
+                              verified: [452], returned: returned, pending: pending)
+}
+check(finalProgress(s([139,161,452], [[674],[711,728]])) == .strict,
+      "R12 full returned membership with unchanged strip permits final repair")
+let stripDelta = s([139,161,452], [[674],[999]])
+check(finalProgress(stripDelta) == .terminalUnrelatedStripDelta && finalProgress(stripDelta).permitsRepair,
+      "whole-group unrelated strip delta permits terminal repair only")
+check(!ResidualAXPolicy.consistent(original: settingsPlan, started: settingsStarted,
+      current: stripDelta, verified: [161,452]), "terminal repair cannot certify original strip continuity")
+check(ResidualAXPolicy.next(original: settingsPlan, started: settingsStarted,
+      current: stripDelta, verified: [161,452], attempted: [[161,452],[161]],
+      now: 103, inputBoundary: 100, safe: true) == nil, "terminal strip delta never authorizes another request")
+check(finalProgress(s([139,161,452], [])) == .terminalUnrelatedStripDelta,
+      "unrelated whole groups absent on full membership remain terminal only")
+check(finalProgress(s([139,161,452], [[674],[711],[728]])) == .unrelatedStripChanged,
+      "regrouped known unrelated IDs veto even terminal repair")
+check(finalProgress(s([139,161,452], [[674,999],[711,728]])) == .unrelatedStripChanged,
+      "mixed old and new unrelated IDs veto repair")
+check(finalProgress(s([139,161,452], [[161],[674]])) == .ambiguousStrip,
+      "returned source still in strip vetoes repair")
+check(finalProgress(s([139,161,452], [[674],[674,999]])) == .ambiguousStrip,
+      "ambiguous unrelated strip vetoes repair")
+check(finalProgress(s([139,161,452,999], [[674]])) == .changedVisible,
+      "unexpected visible window vetoes repair")
+check(finalProgress(s([139,161], [[452],[674]])) == .changedVisible,
+      "lost previously verified window vetoes repair")
+check(finalProgress(s([161,452], [[139],[674]])) == .changedVisible,
+      "lost destination vetoes repair")
+check(finalProgress(s([139,161,452], [[674]], space: 2)) == .changedSpace,
+      "Space change vetoes repair")
+check(finalProgress(s([139,161,452]), returned: [452]) == .invalidReturnedMembers,
+      "already verified member cannot masquerade as new progress")
+check(finalProgress(s([139,161,452]), pending: [161,999]) == .invalidReturnedMembers,
+      "pending group outside original capture vetoes repair")
+let third = WindowGeometry(id: 777, pid: 4243, frame: residualText.frame)
+let threePlan = DragRestorationPlan(space: 1, group: [161,452,777], expectedVisible: [139,161,452,777],
+    originalWindows: [161: residualTerminal,452: residualText,777: third], destination: settingsDestination)
+let threeStarted = s([139], [[161,452,777],[674]])
+func threeProgress(_ current: Snapshot) -> ResidualAXPolicy.Progress {
+    ResidualAXPolicy.progress(original: threePlan, started: threeStarted, current: current,
+                              verified: [452], returned: [161], pending: [161,777])
+}
+check(threeProgress(s([139,161,452], [[777],[674]])) == .strict,
+      "partial residual progress with exact strip remains eligible")
+check(threeProgress(s([139,161,452], [[777],[999]])) == .unrelatedStripChanged,
+      "strip delta with outstanding original members vetoes repair")
+check(threeProgress(s([139,161,452], [[777,674]])) == .mixedResidual,
+      "residual mixed with unrelated group vetoes repair")
+check(threeProgress(s([139,161,452], [[674]])) == .unaccountedMissing,
+      "unaccounted missing member vetoes repair")
+
+let settingsResidualStep = DragRestorationPlan(space: 1, group: [161], expectedVisible: [139,161,452],
+    originalWindows: [161: residualTerminal], destination: settingsDestination)
+let settingsResidualStarted = s([139,452], [[161],[674],[711,728]])
+let settingsRepair = RecoveryRestorationScope.select(original: settingsResidualStep,
+    started: settingsResidualStarted, current: stripDelta)
+check(settingsRepair?.plan == settingsResidualStep && settingsRepair?.isPartial == false,
+      "terminal strip delta still selects only the last returned original member")
+check(DragRestorationPolicy.canRestore(settingsResidualStep, current: stripDelta,
+      foregroundPID: 1505, now: 103, postedAt: 102, inputIdle: true),
+      "returned Terminal foreground permits restoring captured Settings focus")
+check(!DragRestorationPolicy.canRestore(settingsResidualStep, current: stripDelta,
+      foregroundPID: 4243, now: 103, postedAt: 102, inputIdle: true),
+      "previously repaired TextEdit foreground is not authorized for last-step repair")
+check(!DragRestorationPolicy.canRestore(settingsResidualStep, current: stripDelta,
+      foregroundPID: 1505, now: 103, postedAt: 102, inputIdle: false),
+      "terminal strip delta does not override input veto")
+check(!DragRestorationPolicy.canRestore(settingsResidualStep, current: stripDelta,
+      foregroundPID: 1505, now: 105.01, postedAt: 102, inputIdle: true),
+      "terminal strip delta does not override per-action mutation deadline")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])

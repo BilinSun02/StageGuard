@@ -458,14 +458,34 @@ final class Engine {
             let preserving = tx.residual.flatMap {
                 $0.original.subset($0.verified, expectedVisible: current.visible)
             }
+            var residualProgress: ResidualAXPolicy.Progress?
             if let chain = tx.residual {
-                guard preserving != nil, viaAX,
-                      chain.generation == generation, mac.activeAXObservation() == chain.observation,
-                      ResidualAXPolicy.consistent(original: chain.original.plan, started: chain.started,
-                          current: current, verified: chain.verified.union(restored)) else {
+                let authorization = mac.activeAXObservation()
+                let observerMatches = authorization == chain.observation
+                let generationMatches = chain.generation == generation && cancellation.permits(generation)
+                let progress = ResidualAXPolicy.progress(original: chain.original.plan,
+                    started: chain.started, current: current, verified: chain.verified,
+                    returned: restored, pending: tx.pending)
+                residualProgress = progress
+                let beforeGroups = chain.started.groups.subtracting([chain.original.plan.group])
+                let nowGroups = current.groups.filter { $0.isDisjoint(with: chain.original.plan.group) }
+                log.write("Residual AX progress validation status=\(progress.rawValue) " +
+                          "preservingContext=\(preserving != nil) viaAX=\(viaAX) " +
+                          "observerMatches=\(observerMatches) generationMatches=\(generationMatches) " +
+                          "verified=\(chain.verified.sorted()) returned=\(restored.sorted()) pending=\(tx.pending.sorted()) " +
+                          "originalVisible=\(chain.started.visible.sorted()) currentVisible=\(current.visible.sorted()) " +
+                          "unrelatedBefore=\(beforeGroups.map { $0.sorted() }) unrelatedNow=\(nowGroups.map { $0.sorted() }) " +
+                          "removedGroups=\(beforeGroups.subtracting(nowGroups).map { $0.sorted() }) " +
+                          "addedGroups=\(nowGroups.subtracting(beforeGroups).map { $0.sorted() })")
+                guard preserving != nil, viaAX, generationMatches, observerMatches,
+                      mac.canContinue(), progress.permitsRepair else {
+                    log.write("Residual AX progress refused status=\(progress.rawValue) complete=false noFurtherMutation=true " +
+                              mac.quietObservationDiagnostics())
                     logOutcome(tx, reading: reading, reason: "residualScopeChanged")
                     reset()
-                    report("Residual AX recovery stopped — original scope changed")
+                    baseline = current
+                    baselineReading = reading
+                    report("Residual AX recovery stopped — original scope or authorization changed")
                     return
                 }
             }
@@ -524,7 +544,9 @@ final class Engine {
                     }
                 }
             } else if requiresRestoration {
-                log.write("Drag restoration group=\(tx.pending.sorted()) result=unavailable reason=missingContextUnsafeMembershipOrRetiredObserver")
+                log.write("Drag restoration group=\(tx.pending.sorted()) result=unavailable reason=missingContextUnsafeMembershipOrRetiredObserver " +
+                          "scopeAvailable=\(scope != nil) contextAvailable=\(tx.dragRestoration != nil) " +
+                          "routeAX=\(viaAX) routeDrag=\(viaDrag)")
             }
             // Only an uninterrupted AX route may continue a split group.
             // Drag and diagnostic routes remain terminal on partial membership.
@@ -541,23 +563,33 @@ final class Engine {
                     mac.canContinue() && mac.axObservationSafe()
                 let consistent = ResidualAXPolicy.consistent(original: chain.original.plan,
                     started: chain.started, current: progressReading.snapshot, verified: chain.verified)
-                if safe, consistent, chain.verified == chain.original.plan.group,
+                if safe, chain.verified == chain.original.plan.group,
+                   (consistent || residualProgress == .terminalUnrelatedStripDelta),
                    ProcessInfo.processInfo.systemUptime - chain.inputBoundary <= ResidualAXPolicy.verificationAge {
+                    // The exact current snapshot has remained stable throughout
+                    // restoration, including its newly observed strip groups.
+                    // Report repaired geometry/focus separately from strict
+                    // original scope continuity; never continue after this delta.
+                    let stripContinuity = consistent
                     transaction = nil
                     baseline = progressReading.snapshot
                     baselineReading = progressReading
                     let outcome = MergeOutcome(expected: tx.previous.visible.union(chain.started.visible),
                                                current: progressReading.snapshot)
                     log.write("Residual AX terminal verifiedWindows=\(chain.verified.sorted()) " +
-                              "membershipComplete=\(outcome.verified) complete=\(outcome.verified) " +
+                              "membershipComplete=\(outcome.verified) restorationComplete=true " +
+                              "stripContinuity=\(stripContinuity) complete=\(outcome.verified && stripContinuity) " +
                               "focusRestored=true attempts=\(tx.attempted.count) noFurtherMutation=true")
                     logOutcome(tx, reading: progressReading,
-                               reason: outcome.verified ? "residualAXVerified" : "residualAXOriginalGroupVerified")
-                    report(outcome.verified ? "Merge verified — residual AX geometry and focus restored" :
+                               reason: !stripContinuity ? "residualAXRepairedStripChanged" :
+                                   outcome.verified ? "residualAXVerified" : "residualAXOriginalGroupVerified")
+                    report(!stripContinuity ? "Residual AX repaired — unrelated strip changed; chain stopped" :
+                           outcome.verified ? "Merge verified — residual AX geometry and focus restored" :
                            "Original group restored — other windows remain missing")
                     return
                 }
-                if let next = ResidualAXPolicy.next(original: chain.original.plan, started: chain.started,
+                if residualProgress != .terminalUnrelatedStripDelta,
+                   let next = ResidualAXPolicy.next(original: chain.original.plan, started: chain.started,
                     current: progressReading.snapshot, verified: chain.verified, attempted: tx.attempted,
                     now: ProcessInfo.processInfo.systemUptime, inputBoundary: chain.inputBoundary, safe: safe) {
                     requestResidual(next, tx: tx, chain: chain, reading: progressReading)
