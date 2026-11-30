@@ -8,16 +8,26 @@ import Darwin
 // Read-only live Unified Logging probe. It subscribes only to the
 // WindowManagement stage-change marker and never requests private log data.
 final class StageManagerLogProbe {
+    // start/stop are called on the engine's serial queue. The pipe callback
+    // runs independently; all of its state is protected by lock.
     private let lock = NSLock()
     private var process: Process?
     private var pipe: Pipe?
-    private var buffer = Data()
+    private var framer = StageManagerLogFramer()
     private var onEvent: ((StageManagerLogEvent) -> Void)?
+    private var onStatus: ((String) -> Void)?
 
-    func start(onEvent: @escaping (StageManagerLogEvent) -> Void) -> String {
+    func start(onEvent: @escaping (StageManagerLogEvent) -> Void,
+               onStatus: @escaping (String) -> Void) -> String {
         lock.lock()
         defer { lock.unlock() }
-        if process != nil { return "alreadyRunning" }
+        if let previous = process {
+            if previous.isRunning { return "unavailable:previousChildStillRunning pid=\(previous.processIdentifier)" }
+            // A dead child retained by a prior bounded stop is safe to retire.
+            // An unexpectedly closed live pipe must first be stopped by caller.
+            guard pipe == nil else { return "unavailable:previousSessionNotStopped" }
+            process = nil
+        }
 
         let child = Process()
         let output = Pipe()
@@ -37,63 +47,91 @@ final class StageManagerLogProbe {
         }
         process = child
         pipe = output
-        buffer = Data()
+        framer = StageManagerLogFramer()
         self.onEvent = onEvent
+        self.onStatus = onStatus
         output.fileHandleForReading.readabilityHandler = { [weak self, weak child] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else {
-                handle.readabilityHandler = nil
-                if let child { self?.finished(child) }
-                return
+            guard let child, let self else { return }
+            do {
+                guard let data = try handle.read(upToCount: 64 * 1024), !data.isEmpty else {
+                    self.finished(child, reason: "endOfStream")
+                    return
+                }
+                self.consume(data, child: child)
+            } catch {
+                self.finished(child, reason: "readError")
             }
-            self?.consume(data)
         }
-        return "started"
+        return "started pid=\(child.processIdentifier)"
     }
 
-    private func consume(_ data: Data) {
+    private func consume(_ data: Data, child: Process) {
         lock.lock()
-        buffer.append(data)
-        var lines: [Data] = []
-        while let newline = buffer.firstIndex(of: 0x0A) {
-            lines.append(buffer.subdata(in: 0..<newline))
-            buffer.removeSubrange(0...newline)
+        // A late callback from a retired child must not write into a new
+        // child's framing buffer or be delivered to its generation.
+        guard process === child, pipe != nil, let callback = onEvent else {
+            lock.unlock()
+            return
         }
-        let callback = onEvent
+        let framed = framer.append(data)
+        let status = onStatus
         lock.unlock()
 
-        guard let callback else { return }
-        for line in lines {
+        if framed.dropped > 0 {
+            status?("oversizedRecordsDiscarded count=\(framed.dropped) pid=\(child.processIdentifier)")
+        }
+        for line in framed.lines {
             guard let text = String(data: line, encoding: .utf8),
                   let event = StageManagerLogPolicy.parse(text) else { continue }
             callback(event)
         }
     }
 
-    private func finished(_ child: Process) {
+    private func finished(_ child: Process, reason: String) {
         lock.lock()
-        if let current = process, current === child {
-            process = nil
-            pipe = nil
-            buffer = Data()
-            onEvent = nil
+        guard process === child, let output = pipe, onStatus != nil else {
+            lock.unlock()
+            return
         }
+        let status = onStatus
+        onEvent = nil
+        onStatus = nil
+        framer = StageManagerLogFramer()
         lock.unlock()
+        // Retain the child and pipe until the engine explicitly stops them.
+        // An EOF is not proof of process exit.
+        output.fileHandleForReading.readabilityHandler = nil
+        status?("\(reason) pid=\(child.processIdentifier) running=\(child.isRunning)")
     }
 
-    func stop() {
+    // Returns a PID-specific cleanup observation. Never start a replacement
+    // while a prior child is still running. No unbounded wait or forced kill.
+    func stop() -> (status: String, confirmed: Bool) {
         lock.lock()
         let child = process
         let output = pipe
-        process = nil
         pipe = nil
-        buffer = Data()
+        framer = StageManagerLogFramer()
         onEvent = nil
+        onStatus = nil
         lock.unlock()
 
         output?.fileHandleForReading.readabilityHandler = nil
         if child?.isRunning == true { child?.terminate() }
         try? output?.fileHandleForReading.close()
+        guard let child else { return ("notRunning", true) }
+
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.75
+        while child.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        if child.isRunning {
+            return ("stopUnconfirmed pid=\(child.processIdentifier)", false)
+        }
+        lock.lock()
+        if process === child { process = nil }
+        lock.unlock()
+        return ("stopped pid=\(child.processIdentifier)", true)
     }
 }
 
