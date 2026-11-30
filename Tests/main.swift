@@ -609,6 +609,28 @@ let wrongMessageLog = #"{"timestamp":"now","subsystem":"com.apple.windowmanageme
 check(StageManagerLogPolicy.parse(wrongMessageLog) == nil,
       "stage-change log parser rejects unrelated WindowManagement events")
 
+var logFramer = StageManagerLogFramer(limit: 4)
+let firstLogFragment = logFramer.append(Data("ab".utf8))
+check(firstLogFragment.lines.isEmpty && firstLogFragment.dropped == 0,
+      "log framer retains incomplete record")
+let completedLogRecords = logFramer.append(Data("cd\nx\n".utf8))
+check(completedLogRecords.lines == [Data("abcd".utf8), Data("x".utf8)] &&
+      completedLogRecords.dropped == 0,
+      "log framer accepts exact limit and multiple complete records")
+let oversizedLogFragment = logFramer.append(Data("abcde".utf8))
+check(oversizedLogFragment.lines.isEmpty && oversizedLogFragment.dropped == 1,
+      "log framer discards oversized record before newline")
+let nextLogRecords = logFramer.append(Data("z\nok\n".utf8))
+check(nextLogRecords.lines == [Data("ok".utf8)] && nextLogRecords.dropped == 0,
+      "log framer discards oversized suffix and resumes at next record")
+let oversizedLogBatch = logFramer.append(Data("12345\n67890\n".utf8))
+check(oversizedLogBatch.lines.isEmpty && oversizedLogBatch.dropped == 2,
+      "log framer counts each oversized record once")
+_ = logFramer.append(Data("old".utf8))
+logFramer = StageManagerLogFramer(limit: 4)
+check(logFramer.append(Data("new\n".utf8)).lines == [Data("new".utf8)],
+      "fresh log framing session cannot inherit partial record")
+
 let old = s([1, 2], [[9]])
 let withStrip = s([1, 2], [[8], [9]])
 let overlay = s([1, 2, 8])
