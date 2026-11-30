@@ -191,6 +191,41 @@ final class Engine {
                   "axTrusted=\(axTrusted) postEvent=\(CGPreflightPostEventAccess()) listenEvent=\(CGPreflightListenEventAccess())" + prompt)
     }
 
+    // All probe lifecycle operations run on the engine queue. Each start
+    // binds callbacks to one cancellation generation.
+    @discardableResult
+    private func stopStageEvidenceProbe(reason: String) -> Bool {
+        let result = stageManagerLogProbe.stop()
+        if result.status != "notRunning" {
+            log.write("Stage evidence UnifiedLog cleanup reason=\(reason) status=\(result.status)")
+        }
+        return result.confirmed
+    }
+
+    private func startStageEvidenceProbe(generation: UInt64, reason: String) {
+        guard mode == .stageEvidenceDiagnostic, cancellation.permits(generation) else { return }
+        let probeStatus = stageManagerLogProbe.start(onEvent: { [weak self] event in
+            self?.queue.async {
+                guard let self, self.mode == .stageEvidenceDiagnostic,
+                      self.appliedGeneration == generation,
+                      self.cancellation.permits(generation) else { return }
+                self.log.write("Stage evidence UnifiedLog timestamp=\(event.timestamp) " +
+                    "processID=\(String(describing: event.processID)) category=\(String(describing: event.category)) " +
+                    "payloadRedacted=\(event.payloadRedacted) marker=StageWindowsDidChange " +
+                    "stageGroupContinuity=unproven")
+            }
+        }, onStatus: { [weak self] status in
+            self?.queue.async {
+                guard let self, self.mode == .stageEvidenceDiagnostic,
+                      self.appliedGeneration == generation,
+                      self.cancellation.permits(generation) else { return }
+                self.log.write("Stage evidence UnifiedLog status=\(status) generation=\(generation)")
+            }
+        })
+        log.write("Stage evidence UnifiedLog status=\(probeStatus) generation=\(generation) reason=\(reason) " +
+            "subsystem=com.apple.windowmanagement predicate=StageWindowsDidChange privateDataRequested=false")
+    }
+
     func setMode(_ value: Mode) {
         let generation = cancellation.cancel()
         queue.async { [weak self] in
@@ -198,21 +233,9 @@ final class Engine {
             self.timer?.cancel(); self.timer = nil
             self.appliedGeneration = generation
             self.mode = value; self.reset(); self.cooldownUntil = 0
-            self.stageManagerLogProbe.stop()
+            self.stopStageEvidenceProbe(reason: "modeChange")
             if value == .stageEvidenceDiagnostic {
-                let probeStatus = self.stageManagerLogProbe.start { [weak self] event in
-                    self?.queue.async {
-                        guard let self, self.mode == .stageEvidenceDiagnostic,
-                              self.appliedGeneration == generation,
-                              self.cancellation.permits(generation) else { return }
-                        self.log.write("Stage evidence UnifiedLog timestamp=\(event.timestamp) " +
-                            "processID=\(String(describing: event.processID)) category=\(String(describing: event.category)) " +
-                            "payloadRedacted=\(event.payloadRedacted) marker=StageWindowsDidChange " +
-                            "stageGroupContinuity=unproven")
-                    }
-                }
-                self.log.write("Stage evidence UnifiedLog status=\(probeStatus) subsystem=com.apple.windowmanagement " +
-                    "predicate=StageWindowsDidChange privateDataRequested=false")
+                self.startStageEvidenceProbe(generation: generation, reason: "modeChange")
             }
             self.log.write("mode=\(value.rawValue)")
             if value == .paused { self.report("Paused — native behavior"); return }
@@ -230,6 +253,10 @@ final class Engine {
             self.appliedGeneration = generation
             self.reset()
             self.cooldownUntil = ProcessInfo.processInfo.systemUptime + 1.5
+            if self.mode == .stageEvidenceDiagnostic && self.cancellation.permits(generation) {
+                self.stopStageEvidenceProbe(reason: "baselineInvalidated")
+                self.startStageEvidenceProbe(generation: generation, reason: "baselineInvalidated")
+            }
         }
     }
 
@@ -238,8 +265,12 @@ final class Engine {
         queue.async {
             self.timer?.cancel(); self.timer = nil
             self.mode = .paused
-            self.stageManagerLogProbe.stop()
+            let stopped = self.stopStageEvidenceProbe(reason: "quit")
             self.reset()
+            guard stopped else {
+                self.report("Quit deferred — diagnostic child still running; retry Quit")
+                return
+            }
             DispatchQueue.main.async(execute: completion)
         }
     }
