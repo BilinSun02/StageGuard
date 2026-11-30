@@ -12,7 +12,7 @@ The initial recovery approach used an accessibility action to move windows into 
 
 ## Candidates and status
 
-- Branch fix/no-shift-recovery was observed at 999193ae229b66581c06d4b9fbe1e20166e0c6aa on 2026-11-30. Inspect the ref and changes again before work.
+- SG-DIAG-01 candidate: a712746643c43f9b2054766eb247dbaad8d54eb7 on fix/no-shift-recovery, verified 2026-11-30; three documentation-only commits after 999193ae229b66581c06d4b9fbe1e20166e0c6aa. Test the pinned revision, not a moving branch. Source review found no recovery path from the new read-only diagnostic. Native checks remain pending.
 - cec37a735c04376bc5ab9767e63ffd93e901f6cc was built and tested on the UTM macOS 26.6.2 guest. Its automated suite and native build passed; launch reported Accessibility, event-posting and input-listening permissions. Observe was launch default.
 - The previous coder reported that 999193a adds opt-in read-only stage evidence, including desktop Space, ordering, an accessibility survey and WindowManagement log observation. It reported focused Swift checks, but not full test.sh, native build or runtime. Inspect the implementation and verify it on macOS before relying on it.
 - Earlier f3b755a testing observed three-window AX recovery with fewer unrelated stages. This is not proof that a modifier-free drag succeeded.
@@ -27,15 +27,17 @@ A separate cec37a7 trial received ordinary keyboard input within the protected i
 
 ## Next investigation
 
-1. Review the actual 999193a diff and claims, especially that the diagnostic cannot authorize or perform recovery and cleans up its logging subprocess. Keep desktop Space, window identity and Stage Manager group continuity separate.
+1. Static review completed for SG-DIAG-01: diagnostic tick exits before recovery; log termination is requested but not awaited, and lifecycle/generation and transient-snapshot limitations remain. See the [prior-art and engineering record](STAGE-MANAGER-PRIOR-ART.md) for follow-ups.
 2. Run full policy tests and a native build of an exact revision in UTM; verify Observe default and permissions. Report any failures and unrun checks.
-3. Prepare and verify a fixture independently if possible, recording provenance. Collect baseline and transition diagnostics, including logging availability or redaction, then pause and verify subprocess cleanup.
-4. Have the coordinator or coder do the [prior-art review](#prior-art-review) early, alongside candidate review. Use its findings to refine the next experiment and share any resulting test changes with the tester.
+3. Luna: first run one read-only, same-Space switch between known singleton stages, with independently prepared fixture and provenance. Collect baseline/transition diagnostics, log availability/redaction and child PID/PPID; verify Pause cleanup and, if practical, direct Quit cleanup. No saturated fixture or recovery gesture yet.
+4. Prior-art review recorded. After SG-DIAG-01 evidence, address probe lifecycle and transient/settled sampling; investigate ordered AX IDs, preview metadata and bounded unrepresented-window inventory as read-only leads. Then run a controlled overflow trial before changing recovery safeguards.
 5. Continue the broader acceptance matrix: accessible and covered strip, mode comparisons, interruption by pointer/scroll/key where delivered, membership, geometry, visibility, stacking and focus. Do not infer drag success from submitted events.
 
 UTM has intermittently failed to deliver thumbnail drags and modifier combinations. Validate delivery rather than interpreting automation failure as StageGuard failure. The detailed prior handoff and VM logs are historical evidence; obtain exact logs from the test bench where available.
 
 ## Prior-art review
+
+Completed initial focused review on 2026-11-30: [Native Stage Manager prior art and engineering implications](STAGE-MANAGER-PRIOR-ART.md). The record includes pinned upstream revisions, platform evidence, limitations, attribution and an ordered work plan. No complete independent native overflow-group inventory was established. StageKeeper's historical preview-mapping heuristics are leads for measurement only; its current own-stage engine is not native Stage Manager evidence. The diagnostic candidate and existing recovery guards are unchanged.
 
 Before proposing another Stage Manager probe or changing recovery safeguards, take a focused pass through public reverse engineering notes and existing open-source implementations. Look for ways to identify stages and their members, including groups outside the visible strip, and for evidence about grouping actions, transition timing, and WindowManagement logs. Compare each finding with what StageGuard already measures.
 
