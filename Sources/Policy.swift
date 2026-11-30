@@ -1046,3 +1046,38 @@ enum StageManagerLogPolicy {
         )
     }
 }
+
+// Bounded NDJSON framing. An oversized record is discarded through its newline,
+// never parsed as a suffix of a different record. No raw payload is logged.
+struct StageManagerLogFramer {
+    static let maximumRecordBytes = 256 * 1024
+    private var pending = Data()
+    private var discarding = false
+    let limit: Int
+
+    init(limit: Int = Self.maximumRecordBytes) {
+        precondition(limit > 0)
+        self.limit = limit
+    }
+
+    mutating func append(_ chunk: Data) -> (lines: [Data], dropped: Int) {
+        var lines: [Data] = []
+        var dropped = 0
+        for byte in chunk {
+            if byte == 0x0A {
+                if !discarding { lines.append(pending) }
+                pending.removeAll(keepingCapacity: true)
+                discarding = false
+            } else if !discarding {
+                if pending.count == limit {
+                    pending.removeAll(keepingCapacity: true)
+                    discarding = true
+                    dropped += 1
+                } else {
+                    pending.append(byte)
+                }
+            }
+        }
+        return (lines, dropped)
+    }
+}
