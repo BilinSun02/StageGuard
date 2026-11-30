@@ -31,6 +31,13 @@ final class StageManagerLogProbe {
 
         let child = Process()
         let output = Pipe()
+        // Read only when notified, and never block the callback on a partial
+        // NDJSON record. Keep descriptor use under the same lock as retirement.
+        let fd = output.fileHandleForReading.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            return "unavailable:nonblockingPipe errno=\(errno)"
+        }
         child.executableURL = URL(fileURLWithPath: "/usr/bin/log")
         child.arguments = [
             "stream", "--style", "ndjson", "--level", "info",
@@ -50,29 +57,35 @@ final class StageManagerLogProbe {
         framer = StageManagerLogFramer()
         self.onEvent = onEvent
         self.onStatus = onStatus
-        output.fileHandleForReading.readabilityHandler = { [weak self, weak child] handle in
+        output.fileHandleForReading.readabilityHandler = { [weak self, weak child] _ in
             guard let child, let self else { return }
-            do {
-                guard let data = try handle.read(upToCount: 64 * 1024), !data.isEmpty else {
-                    self.finished(child, reason: "endOfStream")
-                    return
-                }
-                self.consume(data, child: child)
-            } catch {
-                self.finished(child, reason: "readError")
-            }
+            self.readReady(child)
         }
         return "started pid=\(child.processIdentifier)"
     }
 
-    private func consume(_ data: Data, child: Process) {
+    private func readReady(_ child: Process) {
         lock.lock()
-        // A late callback from a retired child must not write into a new
-        // child's framing buffer or be delivered to its generation.
-        guard process === child, pipe != nil, let callback = onEvent else {
+        // A late callback from a retired child must not read a closed descriptor,
+        // alter a replacement buffer or be delivered to a newer generation.
+        guard process === child, let output = pipe, let callback = onEvent else {
             lock.unlock()
             return
         }
+        var bytes = [UInt8](repeating: 0, count: 64 * 1024)
+        let fd = output.fileHandleForReading.fileDescriptor
+        let count = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        let readError = errno
+        guard count > 0 else {
+            lock.unlock()
+            if count == 0 {
+                finished(child, reason: "endOfStream")
+            } else if readError != EAGAIN && readError != EWOULDBLOCK && readError != EINTR {
+                finished(child, reason: "readError errno=\(readError)")
+            }
+            return
+        }
+        let data = Data(bytes.prefix(count))
         let framed = framer.append(data)
         let status = onStatus
         lock.unlock()
