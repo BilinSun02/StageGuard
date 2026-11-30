@@ -1,0 +1,25 @@
+# Contributor onboarding
+
+Start with [SPECIFICATIONS.md](SPECIFICATIONS.md), then read the root demands, derived requirements and open questions. Read [the development frontier](docs/FRONTIER.md) for the current investigation. Specifications are proposals pending review; the frontier and old README are evidence and implementation context, not independent authority for the product.
+
+## What the app currently explores
+
+The existing branch describes a native Swift menu-bar agent that observes Stage Manager and attempts reactive repair after a stage transition. It reads window and accessibility metadata and uses accessibility actions, with experimental input-based fallbacks. A successful action return or posted input does not establish that windows grouped correctly. Current implementation behavior can differ from the desired result.
+
+The branch README documents current menus, permissions and evolving implementation; its long experimental history may describe candidate-specific behavior. Consult code and the exact commit before asserting it applies.
+
+## Source and local checks
+
+At the examined branch, Sources contains the policy, macOS integration and menu/agent entry point; Tests contains policy checks; Tools contains diagnostic helpers. Use ./test.sh for automated checks and ./build.sh for the native bundle. Run on an appropriate macOS environment and report commands, exact commit, output and unrun gates. Do not imply tests that were not run passed.
+
+Accessibility trust, event posting and input monitoring are separate capabilities. The existing build supports STAGEGUARD_SIGN_IDENTITY for a persistent identity. Verify signing identity, app path and trust for the actual build; a stable signature may reduce but does not guarantee reauthorization. Do not bypass system permission checks.
+
+## Native testing
+
+Use the current authorized test bench and disposable windows. Record macOS version, exact build, mode, actual stage membership, bounds, foreground and observable focus before and after. Keep input idle during baseline trials. Test interruption separately and establish that input reached the guest during the relevant interval. Pause between or after trials. Never substitute a guessed target or treat a window’s appearance as proof of stage membership.
+
+The user currently prefers UTM rather than Screen Sharing. The user has explicitly said never to turn off Screen Sharing High Performance mode, which affects dynamic resolution. The one-off restriction against standalone Shift input in the current test assignment is not a general prohibition on the product’s existing Shift fallback.
+
+## Changes and evidence
+
+Diagnose against requirements before choosing an implementation. Classify a problem as implementation defect, specification gap, changed observed macOS behavior or unknown. Amend proposed requirements when needed and distinguish product choices from OS observations. Preserve exact experiment and provenance in an evidence record; update the frontier separately. Do not promote a test observation or historical workaround into a requirement without a reason.

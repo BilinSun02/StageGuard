@@ -2,6 +2,10 @@
 
 A small, native Swift menu-bar agent for additive activation under Apple's Stage Manager. It is independent of DockPull: it does not intercept Dock actions, change Spaces, or move windows between desktops.
 
+## Contributor documentation
+
+Start with [SPECIFICATIONS.md](SPECIFICATIONS.md) for the project goals and proposed requirements. See [DEVELOPING.md](DEVELOPING.md) for the build and test workflow and [AGENTS.md](AGENTS.md) for roles and handoffs. The [development frontier](docs/FRONTIER.md) tracks experiments and test candidates on their own branches.
+
 ## Build and run
 
 Requires macOS with native Stage Manager and Xcode Command Line Tools. The private Accessibility action and attributes must be exposed by the installed macOS version. macOS 27 has been reported to expose these together; compatibility with older versions is unverified. The first prototype supports one active display only.
