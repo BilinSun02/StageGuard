@@ -30,7 +30,15 @@ A separate cec37a7 trial received ordinary keyboard input within the protected i
 1. Review the actual 999193a diff and claims, especially that the diagnostic cannot authorize or perform recovery and cleans up its logging subprocess. Keep desktop Space, window identity and Stage Manager group continuity separate.
 2. Run full policy tests and a native build of an exact revision in UTM; verify Observe default and permissions. Report any failures and unrun checks.
 3. Prepare and verify a fixture independently if possible, recording provenance. Collect baseline and transition diagnostics, including logging availability or redaction, then pause and verify subprocess cleanup.
-4. Research whether independent group-continuity evidence exists; the previous coder searched relevant sources, but the tester has not independently reviewed them. Do not relax safety guards based on absent or ambiguous evidence.
+4. Have the coordinator or coder do the [prior-art review](#prior-art-review) early, alongside candidate review. Use its findings to refine the next experiment and share any resulting test changes with the tester.
 5. Continue the broader acceptance matrix: accessible and covered strip, mode comparisons, interruption by pointer/scroll/key where delivered, membership, geometry, visibility, stacking and focus. Do not infer drag success from submitted events.
 
 UTM has intermittently failed to deliver thumbnail drags and modifier combinations. Validate delivery rather than interpreting automation failure as StageGuard failure. The detailed prior handoff and VM logs are historical evidence; obtain exact logs from the test bench where available.
+
+## Prior-art review
+
+Before proposing another Stage Manager probe or changing recovery safeguards, take a focused pass through public reverse engineering notes and existing open-source implementations. Look for ways to identify stages and their members, including groups outside the visible strip, and for evidence about grouping actions, transition timing, and WindowManagement logs. Compare each finding with what StageGuard already measures.
+
+Start with the references already collected on the recovery branch and follow their source links. [StageKeeper](https://github.com/ninthspace/stagekeeper) and the [mac-computer-use Stage Manager notes](https://github.com/TheGuyWithoutH/mac-computer-use/blob/main/NOTES.md) are starting points. Use [Apple’s Stage Manager guide](https://support.apple.com/guide/mac-help/organize-your-mac-desktop-with-stage-manager-mchl534ba392/mac) for the documented user-facing behavior.
+
+Record the source and revision, any reported macOS version, what the source actually observes, and what still needs a VM check. Pay particular attention to whether a signal identifies a window, a desktop Space, or a Stage Manager group. Share a short summary with links and explain which findings change the next experiment. The previous coder looked for relevant sources, and the testing agent has yet to independently review those findings. Keep recovery safeguards in force while the underlying evidence is uncertain.
