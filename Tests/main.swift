@@ -566,6 +566,42 @@ check(StageEvidencePolicy.trackedIDs(evidenceSource) == [161,221,576,940],
 check(StageEvidencePolicy.trackedIDs(previous: evidenceSource, current: evidenceDestination) ==
       [161,221,576,940,1357],
       "Stage evidence compares the union of before and after IDs")
+// SG-AUDIT-01: compare projections without inferring a native split/merge.
+let projectionBefore = s([160], [[59],[115],[109],[337]])
+let projectionAfter = s([59], [[115],[326],[109,160],[337]])
+let projection = StageEvidenceProjectionDelta.compare(before: projectionBefore, after: projectionAfter)
+check(projection?.visibleToStrip == [160] && projection?.stripToVisible == [59] &&
+      projection?.becameUnrepresented == [] && projection?.becameRepresented == [326],
+      "SG-DIAG-06c observed representation movement, not native regrouping")
+check(projection?.removedExposedGroups == [[59],[109]] &&
+      projection?.addedExposedGroups == [[326],[109,160]],
+      "exposed group set changes retained independently of window movement")
+check(projection?.diagnostic.contains("nativeGroupContinuity=unproven authorizationUse=none") == true,
+      "projection delta explicitly cannot authorize recovery")
+let projectionOmission = StageEvidenceProjectionDelta.compare(
+    before: s([9], [[1,2],[3]]), after: s([9], [[3]]))
+check(projectionOmission?.becameUnrepresented == [1,2] &&
+      projectionOmission?.removedExposedGroups == [[1,2]],
+      "omitted group members become unrepresented, not inferred singletons")
+let projectionUnchanged = StageEvidenceProjectionDelta.compare(
+    before: projectionBefore, after: projectionBefore)
+check(projectionUnchanged?.visibleToStrip == [] && projectionUnchanged?.stripToVisible == [] &&
+      projectionUnchanged?.becameUnrepresented == [] && projectionUnchanged?.becameRepresented == [] &&
+      projectionUnchanged?.removedExposedGroups == [] && projectionUnchanged?.addedExposedGroups == [],
+      "unchanged projection has no delta but does not prove continuity")
+check(StageEvidenceProjectionDelta.compare(before: projectionBefore,
+      after: Snapshot(space: projectionBefore.space + 1, visible: [59], groups: [[109,160]])) == nil,
+      "desktop Space change not compared as a same-Space projection")
+check(StageEvidenceProjectionDelta.compare(before: projectionBefore,
+      after: s([59], [[59,109]])) == nil &&
+      StageEvidenceProjectionDelta.compare(before: projectionBefore,
+      after: s([59], [[109,160],[160]])) == nil &&
+      StageEvidenceProjectionDelta.compare(before: projectionBefore,
+      after: s([59], [[0,109]])) == nil &&
+      StageEvidenceProjectionDelta.compare(before: projectionBefore,
+      after: s([59], [[]])) == nil,
+      "ambiguous canonical projections rejected")
+
 let evidenceLarge = s(Set((1...24).map(UInt32.init)))
 check(StageEvidencePolicy.allTrackedIDs(evidenceLarge).count == 24,
       "Stage evidence retains full requested inventory before sampling cap")
