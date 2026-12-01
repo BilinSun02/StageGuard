@@ -61,6 +61,37 @@ check(session.phase == .inactive && session.generation == nil &&
       !session.isActive && !session.consume(generation: 13),
       "Pause or another mode removes the diagnostic session")
 
+// The testbench transport cannot name a mutating recovery mode.
+check(TestControlInvocation.parse([]) == .normalLaunch &&
+      TestControlInvocation.parse(["-psn_0_123"]) == .normalLaunch,
+      "ordinary launch and legacy process serial argument remain normal")
+check(TestControlInvocation.parse(["--test-controls"]) == .testLaunch,
+      "test control receiver requires explicit launch opt-in")
+check(TestControlInvocation.parse(["--control", "status"]) == .command(.status) &&
+      TestControlInvocation.parse(["--control", "observe"]) == .command(.observe) &&
+      TestControlInvocation.parse(["--control", "pause"]) == .command(.pause),
+      "only status, observe and pause are exposed")
+check(["preserve", "dragDiagnostic", "stageEvidenceDiagnostic", "quit", "paused", ""].allSatisfy {
+          TestControlInvocation.parse(["--control", $0]) == .invalid
+      }, "unknown and recovery-mode commands cannot launch or arm a recovery")
+check(TestControlInvocation.parse(["--control"]) == .invalid &&
+      TestControlInvocation.parse(["--test-controls", "--control", "observe"]) == .invalid &&
+      TestControlInvocation.parse(["--control", "pause", "extra"]) == .invalid,
+      "malformed invocations fail rather than launch another application")
+let controlID = UUID()
+check(TestControlRequest.parse(id: controlID.uuidString, command: "observe",
+                               deadline: 104, now: 100)?.id == controlID,
+      "fresh bounded request carries its exact identifier")
+check(TestControlRequest.parse(id: controlID.uuidString, command: "preserve",
+                               deadline: 104, now: 100) == nil &&
+      TestControlRequest.parse(id: "not-a-uuid", command: "pause",
+                               deadline: 104, now: 100) == nil,
+      "receiver independently rejects invalid commands and identifiers")
+check([99.0, 100.0, 105.1, .infinity, .nan].allSatisfy {
+          TestControlRequest.parse(id: controlID.uuidString, command: "pause",
+                                   deadline: $0, now: 100) == nil
+      }, "expired, unbounded and nonfinite requests fail closed")
+
 let cancellationTest = CancellationGeneration()
 check(cancellationTest.permits(0), "initial generation is permitted")
 let cancelledGeneration = cancellationTest.cancel()
