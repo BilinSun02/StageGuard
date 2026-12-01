@@ -730,9 +730,9 @@ final class Engine {
                     logOutcome(tx, reading: progressReading,
                                reason: !stripContinuity ? "residualAXRepairedStripChanged" :
                                    outcome.verified ? "residualAXVerified" : "residualAXOriginalGroupVerified")
-                    report(!stripContinuity ? "Residual AX repaired — unrelated strip changed; chain stopped" :
-                           outcome.verified ? "Merge verified — residual AX geometry and focus restored" :
-                           "Original group restored — other windows remain missing")
+                    report(!stripContinuity ? "Residual AX scope repaired — exposed strip changed; chain stopped" :
+                           outcome.verified ? "Residual AX scope verified — window focus; other geometry, stacking and occlusion not verified" :
+                           "Original group scope repaired — other windows remain missing")
                     return
                 }
                 let checkedAt = ProcessInfo.processInfo.systemUptime
@@ -786,7 +786,7 @@ final class Engine {
                 if !outcome.verified {
                     report("Drag diagnostic — partial membership; inspect logs")
                 } else if restorationResult?.complete == true {
-                    report("Drag diagnostic — membership, geometry and focus restored")
+                    report("Drag diagnostic — scope geometry and window focus verified; stacking and occlusion unchecked")
                 } else {
                     report("Drag diagnostic — membership observed; geometry/focus restoration incomplete")
                 }
@@ -817,7 +817,7 @@ final class Engine {
             let reason = outcome.verified ? "membershipVerified" : tx.attempted.count >= 4 ? "requestLimit" : "noUnattemptedEligibleGroup"
             logOutcome(tx, reading: progressReading, reason: reason)
             report(outcome.verified
-                   ? (restorationResult?.complete == true ? "Merge verified — geometry and focus restored (occlusion not checked)" : "Merge verified — prior windows on stage (occlusion not checked)")
+                   ? (restorationResult?.complete == true ? "Merge verified — last scope geometry and window focus; other geometry, stacking and occlusion unchecked" : "Expected visible-window IDs observed — geometry, stacking, focus and occlusion not fully verified")
                    : "Merge ended — some prior windows not verified")
             return
         }
