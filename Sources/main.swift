@@ -141,7 +141,8 @@ final class Engine {
                   "cgFrontToBack=\(key.frontToBack) \(reading.diagnostics) stageGroupContinuity=unproven authorizationUse=none")
         let foregroundMatches = mac.inspectForegroundEvidence(reading, phase: phase, log: log.write)
         let sample = mac.captureStageContinuityEvidence(ids: ids, represented: represented,
-            expectedSpace: reading.snapshot.space, phase: phase, log: log.write)
+            exposedGroups: reading.snapshot.groups, expectedSpace: reading.snapshot.space,
+            phase: phase, log: log.write)
         // Space brackets alone cannot detect stage switches within one Space.
         // Re-read the actionable state after capture. This is not atomic and
         // cannot exclude a change-and-return between observations.
