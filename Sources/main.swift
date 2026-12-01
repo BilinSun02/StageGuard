@@ -1427,10 +1427,21 @@ private final class TestControlClient: NSObject {
             print("control-timeout: no matching engine reply; mode unconfirmed")
             return 2
         }
-        let keys = ["result", "command", "mode", "pid", "generation",
+        let keys = ["result", "command", "mode", "pid", "revision", "generation",
                     "baselineReady", "timerActive", "pending", "probeStopped", "request"]
         print("control " + keys.map { "\($0)=\(fields[$0] ?? "unknown")" }.joined(separator: " "))
-        return fields["result"] == "ok" ? 0 : 2
+        guard fields["result"] == "ok",
+              fields["generation"].flatMap({ UInt64($0) }) != nil,
+              let mode = fields["mode"], Mode(rawValue: mode) != nil else { return 2 }
+        switch command {
+        case .status: return 0
+        case .observe:
+            return mode == "observe" && fields["timerActive"] == "true" &&
+                fields["pending"] == "false" && fields["probeStopped"] == "true" ? 0 : 2
+        case .pause:
+            return mode == "paused" && fields["timerActive"] == "false" &&
+                fields["pending"] == "false" && fields["probeStopped"] == "true" ? 0 : 2
+        }
     }
 }
 
