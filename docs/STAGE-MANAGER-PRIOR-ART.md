@@ -36,6 +36,20 @@ Both are historical traces, not a guarantee of marker availability, log level or
 
 [Organize your Mac desktop with Stage Manager, macOS 27 guide](https://support.apple.com/en-ie/guide/mac-help/mchl534ba392/27/mac/27) (accessed 2026-11-30): documented native grouping and ungrouping by dragging between the recent-app area and the working area; recent-app visibility and all-at-once/one-at-a-time window presentation are configurable. Record these settings when relevant. The documented UI gesture is a useful positive control, not proof that synthetic CGEvents are accepted or that a grouped thumbnail represents a particular member.
 
+## SG-RESEARCH-01: independent host-browser review (Luna)
+
+Reported 2026-12-01, host browser only, no UTM interaction or private API invocation. Seven sources reported; the following are Luna's attributed findings, not independently pinned or reproduced native results. Existing pinned historical references above remain the stronger provenance for those projects.
+
+- [StageKeeper README](https://github.com/ninthspace/stagekeeper): reported visible-strip AXWindowsIDs membership, current-stage inference from on-screen standard windows, and app-based overflow approximation rather than native grouping. Reported macOS 27 AXPress/AXAddToStage acknowledgment without movement. Verify exact README revision before relying on its current wording or architecture.
+- [meowdisplay protocol (reported mirror)](https://github.itlym.cn/raiseCatError/meowdisplay/blob/main/PROTOCOL.md): reported unique thumbnail lookup by AXWindowsIDs and AXAddToStage acknowledgment without movement on macOS 27. Corroboration of exposed AX membership, not an independent group API. Prefer canonical upstream and pinned revision if available.
+- [mac-computer-use notes](https://github.com/TheGuyWithoutH/mac-computer-use/blob/main/NOTES.md): reported small app-owned CG representations, WindowManager overlays and AX actions; no stable CG group ID. Exact OS version not established. See pinned notes above.
+- [PaperWM issue 173](https://github.com/mogenson/PaperWM.spoon/issues/173): reported macOS 27 thumbnail identifier com.apple.systempreferences.space.1 and separate mc.spaces list. Novel lead: AX identifier strings and hierarchy may distinguish UI nodes. Their semantics are unverified; do not equate an app/Space identifier with a unique native stage ID.
+- [Eclectic Light log analysis](https://eclecticlight.co/2023/01/19/how-stage-manager-works-in-the-log/): reported Ventura Stage windows did change markers with redacted membership; timing, not membership.
+- [Apple WWDC22 AppKit](https://developer.apple.com/videos/play/wwdc2022/10074/): reported sets and NSWindow.collectionBehavior for auxiliary windows; app window behavior, not external group enumeration.
+- [Quartz Window Services](https://developer.apple.com/documentation/coregraphics/quartz-window-services): public CG enumeration does not document a native stage-group ID; documentation absence is not evidence against private metadata.
+
+Conclusion: exposed native membership is observable via AXWindowsIDs; complete overflow grouping or an independent native group interface is not demonstrated by this review. No recovery-policy change. Next SG-RESEARCH-02: bounded host-browser search for specific private framework symbols/Objective-C selectors/XPC or persistence schema evidence relating to stage/set membership; record exact source/revision/platform and distinguish symbol presence from proven semantics. Avoid repeating the known AX literature and do not invoke candidate interfaces.
+
 ## Consequences for StageGuard
 
 Keep these evidence categories independent: (1) same-session window identity and owner, (2) desktop Space ID/set, (3) ordered-in/on-screen/geometry/stacking, (4) explicit observed native stage member set, (5) foreground/focus and (6) native action execution and user-visible result. In particular, an overflow window can have an unchanged ID, owner and Space while its original group remains unknown.
