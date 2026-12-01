@@ -37,6 +37,49 @@ struct TestControlRequest {
     }
 }
 
+// A directly executed CLI need not have an application-shaped Bundle.main.
+// Derive the enclosing bundle from the actual executable path and validate
+// its on-disk metadata. File identity also handles case aliases on APFS.
+struct TestControlBundleIdentity {
+    static let identifier = "local.stageguard"
+    let bundleURL: URL
+    let executableURL: URL
+
+    static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        let fm = FileManager.default
+        guard let a = try? fm.attributesOfItem(atPath: lhs.resolvingSymlinksInPath().path),
+              let b = try? fm.attributesOfItem(atPath: rhs.resolvingSymlinksInPath().path),
+              let ad = a[.systemNumber] as? NSNumber, let bd = b[.systemNumber] as? NSNumber,
+              let ai = a[.systemFileNumber] as? NSNumber, let bi = b[.systemFileNumber] as? NSNumber
+        else { return false }
+        return ad == bd && ai == bi
+    }
+
+    static func resolve(executableURL: URL) -> Self? {
+        guard executableURL.isFileURL else { return nil }
+        let executable = executableURL.standardizedFileURL.resolvingSymlinksInPath()
+        let macOS = executable.deletingLastPathComponent()
+        let contents = macOS.deletingLastPathComponent()
+        let bundle = contents.deletingLastPathComponent()
+        guard macOS.lastPathComponent.lowercased() == "macos",
+              contents.lastPathComponent.lowercased() == "contents",
+              bundle.pathExtension.lowercased() == "app",
+              let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
+              let plist = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
+              plist["CFBundleIdentifier"] as? String == identifier,
+              plist["CFBundlePackageType"] as? String == "APPL",
+              plist["CFBundleExecutable"] as? String == "StageGuard",
+              sameFile(executable, macOS.appendingPathComponent("StageGuard"))
+        else { return nil }
+        return Self(bundleURL: bundle, executableURL: executable)
+    }
+
+    func matches(bundle: URL?, executable: URL?) -> Bool {
+        guard let bundle, let executable else { return false }
+        return Self.sameFile(bundleURL, bundle) && Self.sameFile(executableURL, executable)
+    }
+}
+
 // Independent cancellation signal; only the engine applies a new generation.
 final class CancellationGeneration {
     private let lock = NSLock()
