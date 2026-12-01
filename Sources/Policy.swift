@@ -92,8 +92,56 @@ enum WindowSpaceRelation: String {
     case unavailable
 }
 
+// Diagnostic-only identity of a reading. Button order is AX traversal order,
+// not a claim about thumbnail geometry; window order is CG metadata.
+struct StageEvidenceReadingKey: Equatable {
+    let snapshot: Snapshot
+    let orderedGroups: [[WindowID]]
+    let frontToBack: [WindowID]
+}
+
+struct StageEvidenceSettleGate {
+    static let minimumDwell: TimeInterval = 0.6
+    private var last: StageEvidenceReadingKey?
+    private var firstSeen: TimeInterval = 0
+    private var observations = 0
+
+    mutating func reset() {
+        last = nil
+        firstSeen = 0
+        observations = 0
+    }
+
+    mutating func ingest(_ reading: StageEvidenceReadingKey, now: TimeInterval) -> Bool {
+        if last != reading || now < firstSeen {
+            last = reading
+            firstSeen = now
+            observations = 1
+        } else {
+            observations = min(observations + 1, 2)
+        }
+        return observations >= 2 && now - firstSeen >= Self.minimumDwell
+    }
+}
+
+struct StageEvidenceInventorySelection: Equatable {
+    let total: Int
+    let selected: [WindowID]
+    var truncated: Bool { selected.count < total }
+}
+
 enum StageEvidencePolicy {
     static let maximumWindowIDs = 16
+    static let maximumInventoryIDs = 16
+
+    // These are unrepresented CG candidates, not inferred stage groups.
+    // The independent budget cannot displace ordinary tracked-window samples.
+    static func inventorySelection(candidates: Set<WindowID>,
+                                   represented: Set<WindowID>) -> StageEvidenceInventorySelection {
+        let ids = candidates.subtracting(represented).filter { $0 != 0 }.sorted()
+        return StageEvidenceInventorySelection(total: ids.count,
+            selected: Array(ids.prefix(maximumInventoryIDs)))
+    }
     static let stageGroupContinuity = "unproven"
 
     static func allTrackedIDs(_ snapshot: Snapshot, additional: Set<WindowID> = []) -> [WindowID] {
