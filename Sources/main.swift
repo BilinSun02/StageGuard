@@ -3,6 +3,12 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 
+#if !STAGEGUARD_BUILD_PROVENANCE
+private let stageGuardBuildRevision = "unknown"
+private let stageGuardBuildRevisionSource = "unlabelled"
+private let stageGuardBuildSourceSHA256 = "unknown"
+#endif
+
 enum Mode: String {
     case paused, observe, stageEvidenceDiagnostic, preserve, preserveWithShiftClick, preserveWithDrag, preserveWithStripEvidence, dragDiagnostic, dragInterruptionTest, dragWitnessOnly
 
@@ -132,7 +138,8 @@ final class Engine {
         let represented = Set(StageEvidencePolicy.allTrackedIDs(reading.snapshot))
         let key = reading.stageEvidenceKey
         log.write("Stage evidence ordered phase=\(phase) axTraversalGroups=\(key.orderedGroups) " +
-                  "cgFrontToBack=\(key.frontToBack) stageGroupContinuity=unproven authorizationUse=none")
+                  "cgFrontToBack=\(key.frontToBack) \(reading.diagnostics) stageGroupContinuity=unproven authorizationUse=none")
+        let foregroundMatches = mac.inspectForegroundEvidence(reading, phase: phase, log: log.write)
         let sample = mac.captureStageContinuityEvidence(ids: ids, represented: represented,
             expectedSpace: reading.snapshot.space, phase: phase, log: log.write)
         // Space brackets alone cannot detect stage switches within one Space.
@@ -140,9 +147,9 @@ final class Engine {
         // cannot exclude a change-and-return between observations.
         let reread = mac.canContinue() ? mac.read() : nil
         let matches = reread?.stageEvidenceKey == key
-        let coherent = matches && sample.bracketMatches && mac.canContinue()
+        let coherent = matches && foregroundMatches && sample.bracketMatches && mac.canContinue()
         log.write("Stage evidence checkpoint phase=\(phase) readingBracketMatches=\(matches) " +
-                  "skyLightBracketMatches=\(sample.bracketMatches) coherent=\(coherent) " +
+                  "skyLightBracketMatches=\(sample.bracketMatches) foregroundBracketMatches=\(foregroundMatches) coherent=\(coherent) " +
                   "settledHeuristic=true atomic=false stageGroupContinuity=unproven authorizationUse=none")
         return StageEvidenceCheckpoint(snapshot: reading.snapshot, sample: sample,
             readingKey: key, coherent: coherent)
@@ -206,6 +213,8 @@ final class Engine {
                   "bundlePath=\(quote(bundle.bundleURL.path)) " +
                   "executablePath=\(quote(bundle.executableURL?.path ?? "unknown")) " +
                   "os=\(quote(process.operatingSystemVersionString)) " +
+                  "buildRevision=\(stageGuardBuildRevision) revisionSource=\(stageGuardBuildRevisionSource) " +
+                  "buildSourceSHA256=\(stageGuardBuildSourceSHA256) " +
                   "axTrusted=\(axTrusted) postEvent=\(CGPreflightPostEventAccess()) listenEvent=\(CGPreflightListenEventAccess())" + prompt)
     }
 
@@ -847,6 +856,7 @@ final class Engine {
         if baselineReading?.stageEvidenceKey != key {
             log.write("Stage evidence observation space=\(current.space) visible=\(current.visible.sorted()) " +
                       "axTraversalGroups=\(key.orderedGroups) cgFrontToBack=\(key.frontToBack) " +
+                      "\(reading.diagnostics) observedUptime=\(now) " +
                       "settled=false stageGroupContinuity=unproven")
         }
         baselineReading = reading
