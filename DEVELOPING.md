@@ -23,3 +23,23 @@ The user currently prefers UTM rather than Screen Sharing. The user has explicit
 ## Changes and evidence
 
 Diagnose against requirements before choosing an implementation. Classify a problem as implementation defect, specification gap, changed observed macOS behavior or unknown. Amend proposed requirements when needed and distinguish product choices from OS observations. Preserve exact experiment and provenance in an evidence record; update the frontier separately. Do not promote a test observation or historical workaround into a requirement without a reason.
+
+## Opt-in testbench safe mode control
+
+The testbench build supports a narrowly scoped Terminal alternative to status-menu input. It is disabled on ordinary launch; ordinary launch continues to select Observe. For this explicit testbench launch only, start the exact installed candidate when no StageGuard instance is running:
+
+```sh
+open -g build/StageGuard.app --args --test-controls
+```
+
+It starts paused. From that same verified bundle's installation root, execute each command separately, using exact paths or a verified unique wildcard expansion:
+
+```sh
+build/StageGuard.app/Contents/MacOS/StageGuard --control status
+build/StageGuard.app/Contents/MacOS/StageGuard --control observe
+build/StageGuard.app/Contents/MacOS/StageGuard --control pause
+```
+
+These are separate short-lived client invocations, not new GUI instances. The client requires exactly one running instance of the bundle identifier (excluding itself) at its own resolved bundle path and a known embedded revision. The receiver is opt-in, addressed to that PID, accepts only status/observe/pause and fresh UUID requests with at most five seconds of validity, and suppresses duplicate IDs within that window. Replies are snapshots taken on the serial engine queue, not acknowledgments of notification submission. Compare the printed PID, revision, generation, mode, timer, pending-work and probe-stop fields with the current installed candidate and the matching Test control snapshot log. A mode selection succeeds only with a matching reply and appropriate engine state. Observe initially may report baselineReady=false; a later status query after settling can establish a baseline. Pause requires timerActive=false, pending=false, probeStopped=true. A timeout or unconfirmed reply is not proof that the requested change did not occur; do not blindly retry or proceed to a trial. One status-only query can resolve uncertainty if the channel works; otherwise use the normal UI or leave the trial blocked.
+
+The local-session distributed notification transport is not authenticated and may lose or delay notifications. UUID/PID/revision/expiry checks correlate messages, not authenticate another same-session process. This is an explicit disposable-testbench facility, not a production security boundary. No command can select any recovery mode, drag diagnostic, stage-evidence probe or quit; do not extend the allowlist to mutation-capable modes without a separate authorization/security design. This does not bypass macOS accessibility or input permissions. There is no external network listener, new entitlement, or system preference change. Native build and IPC behavior must be verified on the exact candidate before using this interface in experiments.
