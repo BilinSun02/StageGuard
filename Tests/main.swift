@@ -92,6 +92,59 @@ check([99.0, 100.0, 105.1, .infinity, .nan].allSatisfy {
                                    deadline: $0, now: 100) == nil
       }, "expired, unbounded and nonfinite requests fail closed")
 
+// Use actual filesystem identities, not a lowercased path comparison that
+// might accidentally conflate distinct bundles on a case-sensitive volume.
+do {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    let bundle = root.appendingPathComponent("StageGuard.app")
+    let contents = bundle.appendingPathComponent("Contents")
+    let macOS = contents.appendingPathComponent("MacOS")
+    let exe = macOS.appendingPathComponent("StageGuard")
+    let plistURL = contents.appendingPathComponent("Info.plist")
+    try fm.createDirectory(at: macOS, withIntermediateDirectories: true)
+    try Data([1, 2, 3]).write(to: exe)
+    func writeMetadata(_ id: String, executable: String = "StageGuard") throws {
+        let data = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleIdentifier": id, "CFBundleExecutable": executable,
+            "CFBundlePackageType": "APPL"
+        ], format: .xml, options: 0)
+        try data.write(to: plistURL)
+    }
+    try writeMetadata("local.stageguard")
+    let identity = TestControlBundleIdentity.resolve(executableURL: exe)
+    check(identity?.matches(bundle: bundle, executable: exe) == true,
+          "explicit enclosing bundle metadata and executable identity resolve")
+    let alias = root.appendingPathComponent("alias")
+    try fm.createSymbolicLink(at: alias, withDestinationURL: bundle)
+    let aliasExe = alias.appendingPathComponent("Contents/MacOS/StageGuard")
+    check(TestControlBundleIdentity.resolve(executableURL: aliasExe)?.matches(bundle: bundle, executable: exe) == true,
+          "symlinked paths resolve to the same actual bundle and executable")
+    let copy = root.appendingPathComponent("Copy.app")
+    try fm.copyItem(at: bundle, to: copy)
+    let copyExe = copy.appendingPathComponent("Contents/MacOS/StageGuard")
+    check(identity?.matches(bundle: copy, executable: copyExe) == false &&
+          identity?.matches(bundle: bundle, executable: copyExe) == false &&
+          identity?.matches(bundle: nil, executable: exe) == false,
+          "identical copied bytes and missing target metadata do not establish file identity")
+    let loose = root.appendingPathComponent("StageGuard")
+    try Data([1, 2, 3]).write(to: loose)
+    check(TestControlBundleIdentity.resolve(executableURL: loose) == nil,
+          "unbundled executable is rejected")
+    try writeMetadata("other.application")
+    check(TestControlBundleIdentity.resolve(executableURL: exe) == nil,
+          "wrong bundle identifier is rejected")
+    try writeMetadata("local.stageguard", executable: "OtherExecutable")
+    check(TestControlBundleIdentity.resolve(executableURL: exe) == nil,
+          "wrong declared executable is rejected")
+    try Data("not a plist".utf8).write(to: plistURL)
+    check(TestControlBundleIdentity.resolve(executableURL: exe) == nil,
+          "malformed metadata is rejected")
+} catch {
+    fatalError("FAIL: test-control bundle fixture: \(error)")
+}
+
 let cancellationTest = CancellationGeneration()
 check(cancellationTest.permits(0), "initial generation is permitted")
 let cancelledGeneration = cancellationTest.cancel()
