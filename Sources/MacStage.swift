@@ -287,7 +287,8 @@ struct Reading {
 
     var stageEvidenceKey: StageEvidenceReadingKey {
         StageEvidenceReadingKey(snapshot: snapshot, orderedGroups: buttons.map(\.orderedIDs),
-            frontToBack: windows.map(\.id))
+            frontToBack: windows.map(\.id), foregroundPID: foregroundPID,
+            visibleOwners: windows.map { StageEvidenceWindowOwner(id: $0.id, pid: $0.pid) })
     }
 
     var diagnostics: String {
@@ -827,8 +828,8 @@ final class MacStage {
     // Explicit opt-in measurement. The full CG list is not a stage inventory.
     // Limit retained metadata to tracked IDs; all rows are used temporarily
     // only to disambiguate a geometry-based AX mapping.
-    private func evidenceCGRows() -> [StripEvidenceCGWindow]? {
-        guard let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements],
+    private func evidenceCGRows(options: CGWindowListOption = [.optionAll, .excludeDesktopElements]) -> [StripEvidenceCGWindow]? {
+        guard let windows = CGWindowListCopyWindowInfo(options,
             kCGNullWindowID) as? [[String: Any]] else { return nil }
         return windows.compactMap { w in
             guard let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { return nil }
@@ -846,6 +847,85 @@ final class MacStage {
                 alpha: (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
                 onScreen: (w[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue)
         }
+    }
+
+    // Read-only diagnostic correlation, using fresh CG lists separate from
+    // the original reading. Do not change the ordinary visibility filter.
+    func inspectForegroundEvidence(_ reading: Reading, phase: String, log: (String) -> Void) -> Bool {
+        let start = ProcessInfo.processInfo.systemUptime
+        let before = NSWorkspace.shared.frontmostApplication
+        let pid = before?.processIdentifier
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        let stripIDs = reading.snapshot.groups.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
+        let selectedIDs = reading.snapshot.visible
+        log("Stage evidence foreground phase=\(phase) readingPID=\(String(describing: reading.foregroundPID)) " +
+            "liveBeforePID=\(String(describing: pid)) bundleID=\(String(describing: before?.bundleIdentifier)) " +
+            "hidden=\(String(describing: before?.isHidden)) startUptime=\(start) \(reading.diagnostics)")
+        guard canContinue(), let before, let pid else {
+            log("Stage evidence foreground summary phase=\(phase) status=unavailable foregroundBracketMatches=false authorizationUse=none")
+            return false
+        }
+
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.20)
+        var focusedID: WindowID?
+        var focusStatus = "unavailable"
+        if let focused = focusedWindow(app), canContinue() {
+            let result = evidencePrivateNumber(focused)
+            focusedID = result.0
+            focusStatus = result.1
+        }
+        log("Stage evidence foreground focus phase=\(phase) pid=\(pid) " +
+            "axFocusedWindowID=\(String(describing: focusedID)) mapping=\(focusStatus) authorizationUse=none")
+
+        // The fresh list may change between queries; it is not the original
+        // sample. In particular a missing onScreen metadata key is not false.
+        let onScreen = canContinue() ? evidenceCGRows(options: [.optionOnScreenOnly, .excludeDesktopElements]) : nil
+        let all = canContinue() ? evidenceCGRows() : nil
+        if let onScreen, let all {
+            let rowLimit = 2048
+            let sampleLimit = 24
+            let onIDs = Set(onScreen.prefix(rowLimit).map(\.id))
+            let candidates = all.prefix(rowLimit).filter {
+                $0.pid == pid || selectedIDs.contains($0.id) || $0.id == focusedID
+            }
+            for row in candidates.prefix(sampleLimit) {
+                guard canContinue() else { break }
+                let onList = onIDs.contains(row.id)
+                var reasons: [String] = []
+                if !onList { reasons.append("notInFreshOnScreenPrefix") }
+                if stripIDs.contains(row.id) { reasons.append("representedInStrip") }
+                if row.pid == ownPID { reasons.append("ownPID") }
+                if row.pid == pid && (before.activationPolicy != .regular || before.isHidden) {
+                    reasons.append("foregroundAppNotRegularOrHidden")
+                }
+                if row.layer != 0 { reasons.append("layerNotZeroOrUnknown") }
+                if (row.alpha ?? 0) <= 0.05 { reasons.append("alphaLowOrUnknown") }
+                if let frame = row.frame, frame.isUsable {
+                    let intersection = screen.intersection(frame.rect)
+                    if intersection.isNull || intersection.width * intersection.height < frame.width * frame.height * 0.55 {
+                        reasons.append("insufficientMainDisplayIntersection")
+                    }
+                } else { reasons.append("boundsTooSmallOrUnavailable") }
+                log("Stage evidence foreground row phase=\(phase) \(row.diagnostics) " +
+                    "inFreshOnScreenPrefix=\(onList) inOriginalVisible=\(selectedIDs.contains(row.id)) " +
+                    "inOriginalStrip=\(stripIDs.contains(row.id)) focusedIDMatch=\(focusedID == row.id) " +
+                    "possibleExclusions=\(reasons) authorizationUse=none")
+            }
+            log("Stage evidence foreground CG phase=\(phase) allRows=\(all.count) onScreenRows=\(onScreen.count) " +
+                "candidateRows=\(candidates.count) rowLimit=\(rowLimit) sampleLimit=\(sampleLimit) " +
+                "truncated=\(all.count > rowLimit || onScreen.count > rowLimit || candidates.count > sampleLimit || !canContinue()) " +
+                "freshLists=true atomic=false authorizationUse=none")
+        } else {
+            log("Stage evidence foreground CG phase=\(phase) status=unavailable authorizationUse=none")
+        }
+        let afterPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let matches = reading.foregroundPID == pid && afterPID == pid && canContinue()
+        log("Stage evidence foreground summary phase=\(phase) readingPID=\(String(describing: reading.foregroundPID)) " +
+            "liveBeforePID=\(pid) liveAfterPID=\(String(describing: afterPID)) foregroundBracketMatches=\(matches) " +
+            "startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) atomic=false " +
+            "stageGroupContinuity=unproven authorizationUse=none")
+        return matches
     }
 
     // Private SPI, confined to opt-in evidence. Resolve lazily from the
