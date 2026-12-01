@@ -637,6 +637,23 @@ check(!evidenceDwell.ingest(ownerChanged, now: 13), "owner change invalidates di
 evidenceDwell.reset()
 check(!evidenceDwell.ingest(reorderedKey, now: 14), "reset discards diagnostic dwell")
 
+let exposedEvidenceGroups: Set<Set<WindowID>> = [[1,2],[3]]
+check(StageEvidenceGroupRecord.classify([2,1], actionable: true, exposedGroups: exposedEvidenceGroups) == .actionable,
+      "action-capable group matches exposed set regardless of raw order")
+check(StageEvidenceGroupRecord.classify([5,6], actionable: true, exposedGroups: exposedEvidenceGroups) == .actionableOutsideExposedGroups,
+      "alternate action-capable group is not assumed exposed")
+check(StageEvidenceGroupRecord.classify([2,1], actionable: false, exposedGroups: exposedEvidenceGroups) == .nonActionableMatchesStrip,
+      "non-actionable exact exposed membership is only corroboration")
+check(StageEvidenceGroupRecord.classify([5,6], actionable: false, exposedGroups: exposedEvidenceGroups) == .nonActionableOutsideStrip,
+      "non-actionable disjoint group is an observation lead")
+check(StageEvidenceGroupRecord.classify([2,5], actionable: false, exposedGroups: exposedEvidenceGroups) == .nonActionablePartialOverlap,
+      "partial overlap is not exact exposed membership")
+check(StageEvidenceGroupRecord.classify([1,1], actionable: false, exposedGroups: exposedEvidenceGroups) == .malformed &&
+      StageEvidenceGroupRecord.classify([0,1], actionable: true, exposedGroups: exposedEvidenceGroups) == .malformed,
+      "duplicate and zero group IDs remain malformed")
+check(StageEvidenceGroupRecord.classify([], actionable: false, exposedGroups: exposedEvidenceGroups) == .empty,
+      "empty group record is not membership")
+
 var logFramer = StageManagerLogFramer(limit: 4)
 let firstLogFragment = logFramer.append(Data("ab".utf8))
 check(firstLogFragment.lines.isEmpty && firstLogFragment.dropped == 0,
