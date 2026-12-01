@@ -619,16 +619,23 @@ check(largeInventory.total == 28 && largeInventory.selected == Array(3...18).map
       largeInventory.truncated, "unrepresented inventory has independent deterministic cap")
 
 let settleSnapshot = s([9], [[1,2]])
-let settleKey = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[1,2]], frontToBack: [9])
-let reorderedKey = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[2,1]], frontToBack: [9])
+let settleKey = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[1,2]], frontToBack: [9], foregroundPID: 42, visibleOwners: [.init(id: 9, pid: 42)])
+let reorderedKey = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[2,1]], frontToBack: [9], foregroundPID: 42, visibleOwners: [.init(id: 9, pid: 42)])
 var evidenceDwell = StageEvidenceSettleGate()
 check(!evidenceDwell.ingest(settleKey, now: 10), "first diagnostic observation is not settled")
 check(!evidenceDwell.ingest(settleKey, now: 10.3), "repeat before diagnostic dwell is not settled")
 check(evidenceDwell.ingest(settleKey, now: 10.7), "repeated diagnostic key settles after dwell")
 check(!evidenceDwell.ingest(reorderedKey, now: 11), "AX order change invalidates diagnostic dwell")
 check(evidenceDwell.ingest(reorderedKey, now: 11.7), "new AX order can settle independently")
+let foregroundChanged = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[2,1]],
+    frontToBack: [9], foregroundPID: 43, visibleOwners: [.init(id: 9, pid: 42)])
+check(!evidenceDwell.ingest(foregroundChanged, now: 12), "foreground-only change invalidates diagnostic dwell")
+check(evidenceDwell.ingest(foregroundChanged, now: 12.7), "foreground-only change can settle")
+let ownerChanged = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[2,1]],
+    frontToBack: [9], foregroundPID: 43, visibleOwners: [.init(id: 9, pid: 43)])
+check(!evidenceDwell.ingest(ownerChanged, now: 13), "owner change invalidates diagnostic dwell")
 evidenceDwell.reset()
-check(!evidenceDwell.ingest(reorderedKey, now: 12), "reset discards diagnostic dwell")
+check(!evidenceDwell.ingest(reorderedKey, now: 14), "reset discards diagnostic dwell")
 
 var logFramer = StageManagerLogFramer(limit: 4)
 let firstLogFragment = logFramer.append(Data("ab".utf8))
