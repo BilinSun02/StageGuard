@@ -17,6 +17,43 @@ final class CancellationGeneration {
     }
 }
 
+// Queue-confined authorization for the standard drag-only diagnostic.
+// A generation is granted only by explicit mode selection. Per-transition
+// resets and invalidation may end a session, but never replenish its allowance.
+struct DragDiagnosticSession {
+    enum Phase: String { case inactive, awaitingBaseline, armed, consumed, terminal }
+    private(set) var phase: Phase = .inactive
+    private(set) var generation: UInt64?
+
+    var isActive: Bool {
+        phase == .awaitingBaseline || phase == .armed || phase == .consumed
+    }
+
+    mutating func select(generation: UInt64?) {
+        self.generation = generation
+        phase = generation == nil ? .inactive : .awaitingBaseline
+    }
+
+    mutating func establishBaseline(generation: UInt64) -> Bool {
+        guard self.generation == generation, phase == .awaitingBaseline else { return false }
+        phase = .armed
+        return true
+    }
+
+    mutating func consume(generation: UInt64) -> Bool {
+        guard self.generation == generation, phase == .armed else { return false }
+        phase = .consumed
+        return true
+    }
+
+    @discardableResult
+    mutating func terminate() -> Bool {
+        guard isActive else { return false }
+        phase = .terminal
+        return true
+    }
+}
+
 // Sticky input veto. No input payload is stored.
 final class InputActivityVeto {
     private let lock = NSLock()
