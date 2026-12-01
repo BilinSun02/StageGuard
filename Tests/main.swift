@@ -609,6 +609,27 @@ let wrongMessageLog = #"{"timestamp":"now","subsystem":"com.apple.windowmanageme
 check(StageManagerLogPolicy.parse(wrongMessageLog) == nil,
       "stage-change log parser rejects unrelated WindowManagement events")
 
+let inventory = StageEvidencePolicy.inventorySelection(
+    candidates: Set([0, 3, 7, 9]), represented: Set([3, 9]))
+check(inventory.total == 1 && inventory.selected == [7] && !inventory.truncated,
+      "inventory excludes represented and zero IDs")
+let largeInventory = StageEvidencePolicy.inventorySelection(
+    candidates: Set((1...30).map(UInt32.init)), represented: Set([1, 2]))
+check(largeInventory.total == 28 && largeInventory.selected == Array(3...18).map(UInt32.init) &&
+      largeInventory.truncated, "unrepresented inventory has independent deterministic cap")
+
+let settleSnapshot = s([9], [[1,2]])
+let settleKey = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[1,2]], frontToBack: [9])
+let reorderedKey = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[2,1]], frontToBack: [9])
+var evidenceDwell = StageEvidenceSettleGate()
+check(!evidenceDwell.ingest(settleKey, now: 10), "first diagnostic observation is not settled")
+check(!evidenceDwell.ingest(settleKey, now: 10.3), "repeat before diagnostic dwell is not settled")
+check(evidenceDwell.ingest(settleKey, now: 10.7), "repeated diagnostic key settles after dwell")
+check(!evidenceDwell.ingest(reorderedKey, now: 11), "AX order change invalidates diagnostic dwell")
+check(evidenceDwell.ingest(reorderedKey, now: 11.7), "new AX order can settle independently")
+evidenceDwell.reset()
+check(!evidenceDwell.ingest(reorderedKey, now: 12), "reset discards diagnostic dwell")
+
 var logFramer = StageManagerLogFramer(limit: 4)
 let firstLogFragment = logFramer.append(Data("ab".utf8))
 check(firstLogFragment.lines.isEmpty && firstLogFragment.dropped == 0,
