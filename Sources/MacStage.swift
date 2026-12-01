@@ -160,6 +160,9 @@ struct StageContinuityEvidenceSample {
 
 struct StageButton {
     let ids: Set<WindowID>
+    // Preserve the original numeric sequence for diagnostics only. Recovery
+    // continues to use the same nonzero ID set, never this ordering.
+    let orderedIDs: [WindowID]
     let element: AXUIElement
 }
 
@@ -281,6 +284,11 @@ struct Reading {
     // metadata, not proof that a window has any unoccluded pixels.
     let windows: [StageWindow]
     let foregroundPID: pid_t?
+
+    var stageEvidenceKey: StageEvidenceReadingKey {
+        StageEvidenceReadingKey(snapshot: snapshot, orderedGroups: buttons.map(\.orderedIDs),
+            frontToBack: windows.map(\.id))
+    }
 
     var diagnostics: String {
         let ordered = windows.map { w in
@@ -721,9 +729,14 @@ final class MacStage {
         return (value as! AXUIElement)
     }
 
-    private func ids(_ e: AXUIElement) -> Set<WindowID>? {
+    private func orderedIDs(_ e: AXUIElement) -> [WindowID]? {
         guard let numbers = attribute(e, "AXWindowsIDs") as? [NSNumber] else { return nil }
-        let ids = Set(numbers.map(\.uint32Value).filter { $0 != 0 })
+        return numbers.map(\.uint32Value)
+    }
+
+    private func ids(_ e: AXUIElement) -> Set<WindowID>? {
+        guard let ordered = orderedIDs(e) else { return nil }
+        let ids = Set(ordered.filter { $0 != 0 })
         return ids.isEmpty ? nil : ids
     }
 
@@ -747,8 +760,10 @@ final class MacStage {
             let role = attribute(element, "AXRole") as? String
             if role == "AXButton", actions(element).contains("AXAddToStage") {
                 // Unknown or incomplete grouping is unsafe; do not act at all.
-                guard let windowIDs = ids(element) else { return nil }
-                buttons.append(StageButton(ids: windowIDs, element: element))
+                guard let ordered = orderedIDs(element) else { return nil }
+                let windowIDs = Set(ordered.filter { $0 != 0 })
+                guard !windowIDs.isEmpty else { return nil }
+                buttons.append(StageButton(ids: windowIDs, orderedIDs: ordered, element: element))
             }
             if let children = attribute(element, "AXChildren") as? [AXUIElement] {
                 stack.append(contentsOf: children.map { ($0, depth + 1) })
@@ -1021,8 +1036,9 @@ final class MacStage {
 
     // Opt-in, read-only cross-layer evidence. SkyLight reports desktop Space
     // placement and order-in state; neither is Stage Manager group membership.
-    func captureStageContinuityEvidence(ids: [WindowID], expectedSpace: UInt64,
-                                        phase: String, log: (String) -> Void) -> StageContinuityEvidenceSample {
+    func captureStageContinuityEvidence(ids: [WindowID], represented: Set<WindowID>,
+                                        expectedSpace: UInt64, phase: String,
+                                        log: (String) -> Void) -> StageContinuityEvidenceSample {
         let start = ProcessInfo.processInfo.systemUptime
         let activeBefore = spaces.current()
         let unique = Array(Set(ids).sorted())
@@ -1041,6 +1057,8 @@ final class MacStage {
         }
         let activeAfterWindows = spaces.current()
         inspectStageEvidenceAXSchema(phase: phase, expectedSpace: expectedSpace, log: log)
+        inspectUnrepresentedInventory(represented: represented, tracked: windows,
+            phase: phase, expectedSpace: expectedSpace, log: log)
         let activeAfter = spaces.current()
         let truncated = limitTruncated || windows.count != selected.count
         let bracketMatches = activeBefore == expectedSpace && activeAfterWindows == expectedSpace &&
@@ -1052,6 +1070,55 @@ final class MacStage {
         return StageContinuityEvidenceSample(activeSpaceBefore: activeBefore, activeSpaceAfter: activeAfter,
             windows: windows, started: start, ended: ProcessInfo.processInfo.systemUptime,
             bracketMatches: bracketMatches, truncated: truncated)
+    }
+
+    // Independent CG metadata inventory, not a stage inventory. Include regular
+    // apps even when hidden; exclude desktop/non-layer-zero/tiny or malformed
+    // rows. An unrepresented candidate might be minimized, hidden, on another
+    // Space, or simply absent from the actionable AX strip.
+    private func inspectUnrepresentedInventory(represented: Set<WindowID>,
+                                                tracked: [WindowID: WindowServerWindowEvidence],
+                                                phase: String, expectedSpace: UInt64,
+                                                log: (String) -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
+        let deadline = start + 0.8
+        let activeBefore = spaces.current()
+        guard canContinue(), activeBefore == expectedSpace, let rows = evidenceCGRows() else {
+            log("Stage evidence inventory phase=\(phase) status=unavailable stageGroupContinuity=unproven authorizationUse=none")
+            return
+        }
+        let rowLimit = 2048
+        let regularPIDs = Set(NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular
+        }.map(\.processIdentifier))
+        let eligible = rows.prefix(rowLimit).filter { row in
+            guard let pid = row.pid, pid != ownPID, regularPIDs.contains(pid),
+                  row.layer == 0, row.frame?.isUsable == true else { return false }
+            return row.id != 0 && !represented.contains(row.id)
+        }
+        let grouped = Dictionary(grouping: eligible, by: \.id)
+        let ambiguous = grouped.values.filter { $0.count != 1 }.count
+        let unique = Set(grouped.keys.filter { grouped[$0]?.count == 1 })
+        let selection = StageEvidencePolicy.inventorySelection(candidates: unique, represented: represented)
+        var sampled: [WindowID] = []
+        for id in selection.selected {
+            guard canContinue(), spaces.current() == expectedSpace,
+                  ProcessInfo.processInfo.systemUptime < deadline,
+                  let row = grouped[id]?.first else { break }
+            let evidence = tracked[id] ?? spaces.windowEvidence(id)
+            sampled.append(id)
+            log("Stage evidence inventory window phase=\(phase) \(row.diagnostics) " +
+                "spaces=\(evidence.spaces.diagnostic) order=\(evidence.order.diagnostic) " +
+                "spaceSampleSource=\(tracked[id] == nil ? "inventory" : "tracked") " +
+                "classification=unrepresentedCGCandidate stageGroupContinuity=unproven authorizationUse=none")
+        }
+        let activeAfter = spaces.current()
+        let bracketMatches = canContinue() && activeBefore == expectedSpace && activeAfter == expectedSpace
+        let truncated = rows.count > rowLimit || selection.truncated || sampled.count != selection.selected.count
+        log("Stage evidence inventory summary phase=\(phase) rows=\(rows.count) scanned=\(min(rows.count, rowLimit)) " +
+            "represented=\(represented.sorted()) eligibleUnique=\(selection.total) ambiguousIDs=\(ambiguous) " +
+            "selected=\(selection.selected) sampled=\(sampled) truncated=\(truncated) bracketMatches=\(bracketMatches) " +
+            "scope=regularLayerZeroUsableBounds metadataOnly=true stageGroupContinuity=unproven authorizationUse=none")
     }
 
     // Survey AX metadata names and alternate structural edges without reading
@@ -1096,13 +1163,23 @@ final class MacStage {
             guard safe() else { truncated = true; break }
             let identifier = attribute(element, "AXIdentifier") as? String
             guard safe() else { truncated = true; break }
-            let groupIDs = ids(element)?.sorted()
+            var rawIDs: CFTypeRef?
+            let idsError = AXUIElementCopyAttributeValue(element, "AXWindowsIDs" as CFString, &rawIDs)
+            let numbers = idsError == .success ? (rawIDs as? [NSNumber]) : nil
+            let ordered = numbers?.map(\.uint32Value)
+            let groupIDs = ordered.map { Set($0.filter { $0 != 0 }).sorted() }
+            let idsType: String
+            if let rawIDs {
+                idsType = CFGetTypeID(rawIDs) == CFArrayGetTypeID() ?
+                    (numbers != nil ? "numberArray" : "otherArray") : "otherCFType:\(CFGetTypeID(rawIDs))"
+            } else { idsType = "none" }
             guard safe() else { truncated = true; break }
             let actionNames = actions(element).sorted()
             guard safe() else { truncated = true; break }
             let values = groupIDs.map { String(describing: $0) } ?? "none"
             log("Stage evidence AX schema phase=\(phase) node=\(visited) depth=\(depth) edge=\(edge) " +
                 "role=\(role) identifier=\(String(describing: identifier)) windowsIDs=\(values) " +
+                "orderedWindowsIDs=\(String(describing: ordered)) windowsIDsType=\(idsType) windowsIDsError=\(idsError.rawValue) " +
                 "attributes=\(attributes.sorted()) parameterized=\(parameterized.sorted()) actions=\(actionNames)")
             guard safe() else { truncated = true; break }
 
