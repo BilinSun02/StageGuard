@@ -1117,6 +1117,7 @@ final class MacStage {
     // Opt-in, read-only cross-layer evidence. SkyLight reports desktop Space
     // placement and order-in state; neither is Stage Manager group membership.
     func captureStageContinuityEvidence(ids: [WindowID], represented: Set<WindowID>,
+                                        exposedGroups: Set<Set<WindowID>>,
                                         expectedSpace: UInt64, phase: String,
                                         log: (String) -> Void) -> StageContinuityEvidenceSample {
         let start = ProcessInfo.processInfo.systemUptime
@@ -1136,7 +1137,9 @@ final class MacStage {
                 "activeSpace=\(String(describing: active)) stageGroupContinuity=unproven")
         }
         let activeAfterWindows = spaces.current()
-        inspectStageEvidenceAXSchema(phase: phase, expectedSpace: expectedSpace, log: log)
+        inspectStageEvidenceAXSchema(phase: phase, expectedSpace: expectedSpace,
+            exposedGroups: exposedGroups, log: log)
+        inspectWindowManagerCG(phase: phase, expectedSpace: expectedSpace, log: log)
         inspectUnrepresentedInventory(represented: represented, tracked: windows,
             phase: phase, expectedSpace: expectedSpace, log: log)
         let activeAfter = spaces.current()
@@ -1201,10 +1204,51 @@ final class MacStage {
             "scope=regularLayerZeroUsableBounds metadataOnly=true stageGroupContinuity=unproven authorizationUse=none")
     }
 
+    // WindowManager-owned windows may be thumbnail surfaces or unrelated UI.
+    // Keep their metadata separate from app-window inventory and AX membership.
+    // Do not infer an app window ID or group from preview geometry.
+    private func inspectWindowManagerCG(phase: String, expectedSpace: UInt64,
+                                        log: (String) -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
+        let deadline = start + 0.8
+        guard canContinue(), spaces.current() == expectedSpace, root() != nil,
+              let pid = cachedPID else {
+            log("Stage evidence WM CG summary phase=\(phase) status=unavailable authorizationUse=none")
+            return
+        }
+        guard let all = evidenceCGRows(), canContinue(), spaces.current() == expectedSpace,
+              ProcessInfo.processInfo.systemUptime < deadline,
+              let onScreen = evidenceCGRows(options: [.optionOnScreenOnly, .excludeDesktopElements]) else {
+            log("Stage evidence WM CG summary phase=\(phase) status=unavailableOrBudget authorizationUse=none")
+            return
+        }
+        let rowLimit = 2048
+        let detailLimit = 48
+        let candidates = all.prefix(rowLimit).filter { $0.pid == pid }
+        let screenIDs = Set(onScreen.prefix(rowLimit).filter { $0.pid == pid }.map(\.id))
+        var sampled = 0
+        for row in candidates.prefix(detailLimit) {
+            guard canContinue(), spaces.current() == expectedSpace,
+                  ProcessInfo.processInfo.systemUptime < deadline else { break }
+            sampled += 1
+            log("Stage evidence WM CG row phase=\(phase) \(row.diagnostics) " +
+                "inFreshOnScreenPrefix=\(screenIDs.contains(row.id)) " +
+                "classification=windowManagerOwnedSurface groupAssociation=unknown authorizationUse=none")
+        }
+        let bracketMatches = canContinue() && spaces.current() == expectedSpace &&
+            cachedPID == pid && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
+        log("Stage evidence WM CG summary phase=\(phase) pid=\(pid) allRows=\(all.count) " +
+            "onScreenRows=\(onScreen.count) ownerCandidates=\(candidates.count) sampled=\(sampled) " +
+            "truncated=\(all.count > rowLimit || onScreen.count > rowLimit || sampled < candidates.count) " +
+            "bracketMatches=\(bracketMatches) startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
+            "atomic=false groupAssociation=unknown stageGroupContinuity=unproven authorizationUse=none")
+    }
+
     // Survey AX metadata names and alternate structural edges without reading
     // titles, descriptions or window contents. Only structural values are read; this is still AX data,
     // so it is separate from the independent SkyLight observations.
     private func inspectStageEvidenceAXSchema(phase: String, expectedSpace: UInt64,
+                                              exposedGroups: Set<Set<WindowID>>,
                                               log: (String) -> Void) {
         let start = ProcessInfo.processInfo.systemUptime
         let deadline = start + 0.8
@@ -1212,8 +1256,13 @@ final class MacStage {
             log("Stage evidence AX schema phase=\(phase) rootUnavailable=true stageGroupContinuity=unproven")
             return
         }
-        let edges = ["AXChildren", "AXWindows", "AXContents", "AXRows", "AXVisibleChildren", "AXSelectedChildren"]
-        var stack: [(AXUIElement, Int, String)] = [(root, 0, "application")]
+        let edges = ["AXChildren", "AXWindows", "AXContents", "AXRows", "AXVisibleChildren",
+                     "AXSelectedChildren", "AXParent", "AXTopLevelUIElement", "AXWindow",
+                     "AXFocusedUIElement", "AXFocusedWindow"]
+        var stack: [(AXUIElement, Int, String, Int)] = [(root, 0, "application", 0)]
+        var scheduled = 1
+        var outsideStripRecords = 0
+        var partialOverlapRecords = 0
         var seen: [AXUIElement] = []
         var visited = 0
         var failures = 0
@@ -1222,9 +1271,12 @@ final class MacStage {
             ProcessInfo.processInfo.systemUptime < deadline &&
                 spaces.current() == expectedSpace && canContinue()
         }
-        while let (element, depth, edge) = stack.popLast() {
+        while let (element, depth, edge, parent) = stack.popLast() {
             guard visited < 80, depth <= 16, safe() else { truncated = true; break }
-            if seen.contains(where: { CFEqual($0, element) }) { continue }
+            if let previous = seen.firstIndex(where: { CFEqual($0, element) }) {
+                log("Stage evidence AX edge phase=\(phase) from=\(parent) via=\(edge) to=\(previous + 1) reused=true")
+                continue
+            }
             seen.append(element)
             visited += 1
             var rawAttributes: CFArray?
@@ -1256,8 +1308,22 @@ final class MacStage {
             guard safe() else { truncated = true; break }
             let actionNames = actions(element).sorted()
             guard safe() else { truncated = true; break }
+            let actionable = role == "AXButton" && actionNames.contains("AXAddToStage")
+            if let ordered {
+                let record = StageEvidenceGroupRecord.classify(ordered, actionable: actionable,
+                    exposedGroups: exposedGroups)
+                if record == .nonActionableOutsideStrip { outsideStripRecords += 1 }
+                if record == .nonActionablePartialOverlap { partialOverlapRecords += 1 }
+                log("Stage evidence AX groupRecord phase=\(phase) node=\(visited) ids=\(ordered) " +
+                    "class=\(record.rawValue) actionable=\(actionable) authorizationUse=none stageGroupContinuity=unproven")
+            }
+            let frame = attributes.contains("AXPosition") && attributes.contains("AXSize") && safe() ?
+                axFrame(element) : nil
+            let bounds = frame.map { [$0.x, $0.y, $0.width, $0.height] }
+            guard safe() else { truncated = true; break }
             let values = groupIDs.map { String(describing: $0) } ?? "none"
-            log("Stage evidence AX schema phase=\(phase) node=\(visited) depth=\(depth) edge=\(edge) " +
+            log("Stage evidence AX edge phase=\(phase) from=\(parent) via=\(edge) to=\(visited) reused=false")
+            log("Stage evidence AX schema phase=\(phase) node=\(visited) depth=\(depth) edge=\(edge) bounds=\(String(describing: bounds)) " +
                 "role=\(role) identifier=\(String(describing: identifier)) windowsIDs=\(values) " +
                 "orderedWindowsIDs=\(String(describing: ordered)) windowsIDsType=\(idsType) windowsIDsError=\(idsError.rawValue) " +
                 "attributes=\(attributes.sorted()) parameterized=\(parameterized.sorted()) actions=\(actionNames)")
@@ -1268,11 +1334,17 @@ final class MacStage {
                 let error = AXUIElementCopyAttributeValue(element, name as CFString, &raw)
                 guard safe() else { truncated = true; break }
                 if error == .success, let raw {
+                    let children: [AXUIElement]
                     if CFGetTypeID(raw) == AXUIElementGetTypeID() {
-                        stack.append((raw as! AXUIElement, depth + 1, name))
-                    } else if let children = raw as? [AXUIElement] {
-                        stack.append(contentsOf: children.map { ($0, depth + 1, name) })
+                        children = [raw as! AXUIElement]
+                    } else {
+                        children = (raw as? [AXUIElement]) ?? []
                     }
+                    let remaining = max(0, 160 - scheduled)
+                    let accepted = Array(children.prefix(min(32, remaining)))
+                    if accepted.count < children.count { truncated = true }
+                    stack.append(contentsOf: accepted.map { ($0, depth + 1, name, visited) })
+                    scheduled += accepted.count
                 } else if error != .attributeUnsupported && error != .noValue {
                     failures += 1
                 }
@@ -1280,7 +1352,8 @@ final class MacStage {
             if truncated { break }
         }
         log("Stage evidence AX schema summary phase=\(phase) visited=\(visited) truncated=\(truncated) " +
-            "failures=\(failures) startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
+            "failures=\(failures) scheduled=\(scheduled) nonActionableOutsideStrip=\(outsideStripRecords) " +
+            "nonActionablePartialOverlap=\(partialOverlapRecords) startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
             "stageGroupContinuity=unproven authorizationUse=none")
     }
 
