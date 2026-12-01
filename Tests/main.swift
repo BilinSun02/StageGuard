@@ -26,6 +26,41 @@ check(!diagnosticAttempt.isPending &&
       "drag diagnostic cannot retry unless a reveal retry is explicitly scheduled")
 
 
+// Session authorization is separate from the existing per-gesture retry gate.
+var session = DragDiagnosticSession()
+check(!session.isActive && !session.consume(generation: 1),
+      "inactive session never authorizes a drag")
+session.select(generation: 10)
+check(session.phase == .awaitingBaseline && !session.consume(generation: 10) &&
+      !session.establishBaseline(generation: 9),
+      "explicit selection requires a baseline from the selected generation")
+check(session.establishBaseline(generation: 10) && session.phase == .armed &&
+      !session.establishBaseline(generation: 10),
+      "a session establishes its baseline only once")
+check(!session.consume(generation: 9) && session.consume(generation: 10) &&
+      !session.consume(generation: 10) && session.phase == .consumed,
+      "ordinary and empty-strip handoffs share one consumed allowance")
+check(session.terminate() && session.phase == .terminal &&
+      !session.isActive && !session.terminate() &&
+      !session.establishBaseline(generation: 10) && !session.consume(generation: 10),
+      "terminal completion or refusal cannot rearm on later ticks or resets")
+session.select(generation: 11)
+check(session.establishBaseline(generation: 11) && !session.consume(generation: 10) &&
+      session.consume(generation: 11),
+      "only explicit reselection grants a new generation-scoped attempt")
+session.select(generation: 12)
+check(session.terminate() && !session.establishBaseline(generation: 12) &&
+      !session.consume(generation: 12),
+      "invalidation before baseline is terminal")
+session.select(generation: 13)
+check(session.establishBaseline(generation: 13) && session.terminate() &&
+      !session.consume(generation: 13),
+      "invalidation after baseline but before request is terminal")
+session.select(generation: nil)
+check(session.phase == .inactive && session.generation == nil &&
+      !session.isActive && !session.consume(generation: 13),
+      "Pause or another mode removes the diagnostic session")
+
 let cancellationTest = CancellationGeneration()
 check(cancellationTest.permits(0), "initial generation is permitted")
 let cancelledGeneration = cancellationTest.cancel()
