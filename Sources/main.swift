@@ -891,6 +891,11 @@ final class Engine {
             return
         }
         if let previous, sameSpace, previous.coherent {
+            if let delta = StageEvidenceProjectionDelta.compare(before: previous.snapshot, after: after.snapshot) {
+                log.write("Stage evidence projection delta space=\(current.space) \(delta.diagnostic)")
+            } else {
+                log.write("Stage evidence projection delta unavailable reason=invalidProjection nativeGroupContinuity=unproven authorizationUse=none")
+            }
             logStageEvidenceComparison(before: previous, after: after, ids: tracked)
         }
         baseline = current
