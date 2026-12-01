@@ -273,7 +273,8 @@ struct DragRestorationResult {
     var diagnostics: String {
         "restoredWindows=\(restoredWindows.sorted()) failedWindows=\(failedWindows.sorted()) " +
         "windowDetails=\(windowDetails) focusRestored=\(focusRestored) " +
-        "complete=\(complete) reason=\(reason)"
+        "complete=\(complete) verificationScope=returnedMembersAndSelectedDestination " +
+        "focusScope=window stackingVerified=false occlusionVerified=false companionGeometryVerified=false reason=\(reason)"
     }
 }
 
