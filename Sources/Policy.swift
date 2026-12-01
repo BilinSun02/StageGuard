@@ -1,5 +1,42 @@
 import Foundation
 
+// Testbench transport is deliberately limited to non-mutating selections.
+enum TestControlCommand: String {
+    case status, observe, pause
+}
+
+enum TestControlInvocation: Equatable {
+    case normalLaunch, testLaunch, command(TestControlCommand), invalid
+
+    static func parse(_ arguments: [String]) -> Self {
+        let args = arguments.filter { !$0.hasPrefix("-psn_") }
+        if args.isEmpty { return .normalLaunch }
+        if args == ["--test-controls"] { return .testLaunch }
+        if args.count == 2, args[0] == "--control",
+           let command = TestControlCommand(rawValue: args[1]) {
+            return .command(command)
+        }
+        return .invalid
+    }
+}
+
+struct TestControlRequest {
+    let id: UUID
+    let command: TestControlCommand
+    let deadline: TimeInterval
+
+    static let timeout: TimeInterval = 5
+
+    static func parse(id: String, command: String, deadline: TimeInterval,
+                      now: TimeInterval) -> Self? {
+        guard let id = UUID(uuidString: id),
+              let command = TestControlCommand(rawValue: command),
+              deadline.isFinite, now.isFinite,
+              deadline > now, deadline - now <= timeout else { return nil }
+        return Self(id: id, command: command, deadline: deadline)
+    }
+}
+
 // Independent cancellation signal; only the engine applies a new generation.
 final class CancellationGeneration {
     private let lock = NSLock()
