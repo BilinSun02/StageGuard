@@ -58,6 +58,8 @@ struct PendingEmptyStripTransition {
 struct StageEvidenceCheckpoint {
     let snapshot: Snapshot
     let sample: StageContinuityEvidenceSample
+    let readingKey: StageEvidenceReadingKey
+    let coherent: Bool
 }
 
 struct Transaction {
@@ -99,6 +101,7 @@ final class Engine {
     private var transaction: Transaction?
     private var emptyStripTransition: PendingEmptyStripTransition?
     private var stageEvidenceBaseline: StageEvidenceCheckpoint?
+    private var stageEvidenceSettle = StageEvidenceSettleGate()
     private var lastStatus = ""
     private var lastAXTrust: Bool?
     private var cooldownUntil: TimeInterval = 0
@@ -119,15 +122,30 @@ final class Engine {
         stripAvailability.reset()
         emptyStripTransition = nil
         stageEvidenceBaseline = nil
+        stageEvidenceSettle.reset()
         transaction = nil
     }
 
     private func captureStageEvidence(_ reading: Reading, phase: String,
                                       additional: Set<WindowID> = []) -> StageEvidenceCheckpoint {
         let ids = StageEvidencePolicy.allTrackedIDs(reading.snapshot, additional: additional)
-        let sample = mac.captureStageContinuityEvidence(ids: ids, expectedSpace: reading.snapshot.space,
-                                                        phase: phase, log: log.write)
-        return StageEvidenceCheckpoint(snapshot: reading.snapshot, sample: sample)
+        let represented = Set(StageEvidencePolicy.allTrackedIDs(reading.snapshot))
+        let key = reading.stageEvidenceKey
+        log.write("Stage evidence ordered phase=\(phase) axTraversalGroups=\(key.orderedGroups) " +
+                  "cgFrontToBack=\(key.frontToBack) stageGroupContinuity=unproven authorizationUse=none")
+        let sample = mac.captureStageContinuityEvidence(ids: ids, represented: represented,
+            expectedSpace: reading.snapshot.space, phase: phase, log: log.write)
+        // Space brackets alone cannot detect stage switches within one Space.
+        // Re-read the actionable state after capture. This is not atomic and
+        // cannot exclude a change-and-return between observations.
+        let reread = mac.canContinue() ? mac.read() : nil
+        let matches = reread?.stageEvidenceKey == key
+        let coherent = matches && sample.bracketMatches && mac.canContinue()
+        log.write("Stage evidence checkpoint phase=\(phase) readingBracketMatches=\(matches) " +
+                  "skyLightBracketMatches=\(sample.bracketMatches) coherent=\(coherent) " +
+                  "settledHeuristic=true atomic=false stageGroupContinuity=unproven authorizationUse=none")
+        return StageEvidenceCheckpoint(snapshot: reading.snapshot, sample: sample,
+            readingKey: key, coherent: coherent)
     }
 
     private func logStageEvidenceComparison(before: StageEvidenceCheckpoint,
@@ -823,39 +841,51 @@ final class Engine {
     // no path to request(), AX actions, input posting or restoration.
     private func processStageEvidenceReading(_ reading: Reading) {
         let current = reading.snapshot
-        if let previous = baseline, previous.space != current.space {
-            baseline = current
-            baselineReading = reading
-            log.write("Stage evidence desktop changed oldSpace=\(previous.space) newSpace=\(current.space) baselineReset=true")
-            stageEvidenceBaseline = captureStageEvidence(reading, phase: "spaceReset")
-            report("Desktop changed — evidence baseline reset")
-            return
+        let key = reading.stageEvidenceKey
+        let now = ProcessInfo.processInfo.systemUptime
+        // Log transient readings separately, not as authoritative baselines.
+        if baselineReading?.stageEvidenceKey != key {
+            log.write("Stage evidence observation space=\(current.space) visible=\(current.visible.sorted()) " +
+                      "axTraversalGroups=\(key.orderedGroups) cgFrontToBack=\(key.frontToBack) " +
+                      "settled=false stageGroupContinuity=unproven")
         }
-        guard let previous = baseline else {
-            baseline = current
-            baselineReading = reading
-            log.write("Stage evidence baseline space=\(current.space) visible=\(current.visible.sorted()) " +
-                      "groups=\(current.groups.map { $0.sorted() })")
-            stageEvidenceBaseline = captureStageEvidence(reading, phase: "baseline")
-            report("Stage evidence armed — read-only")
-            return
-        }
-        guard previous != current else { baselineReading = reading; return }
-
-        baseline = current
         baselineReading = reading
-        let tracked = StageEvidencePolicy.allTrackedIDs(previous: previous, current: current)
-        log.write("Stage evidence transition space=\(current.space) beforeVisible=\(previous.visible.sorted()) " +
-                  "afterVisible=\(current.visible.sorted()) beforeGroups=\(previous.groups.map { $0.sorted() }) " +
-                  "afterGroups=\(current.groups.map { $0.sorted() }) tracked=\(tracked)")
-        let after = captureStageEvidence(reading, phase: "transition", additional: Set(tracked))
-        if let before = stageEvidenceBaseline, before.snapshot == previous {
-            logStageEvidenceComparison(before: before, after: after, ids: tracked)
+        guard stageEvidenceSettle.ingest(key, now: now) else { return }
+        if let previous = stageEvidenceBaseline, previous.readingKey == key { return }
+
+        let previous = stageEvidenceBaseline
+        let sameSpace = previous?.snapshot.space == current.space
+        let tracked: [WindowID]
+        if let previous, sameSpace {
+            tracked = StageEvidencePolicy.allTrackedIDs(previous: previous.snapshot, current: current)
         } else {
-            log.write("Stage evidence comparison unavailable reason=baselineMismatch tracked=\(tracked) stageGroupContinuity=unproven")
+            tracked = StageEvidencePolicy.allTrackedIDs(current)
         }
+        let phase = previous == nil ? "baseline" : (sameSpace ? "transition" : "spaceReset")
+        if let previous, sameSpace {
+            log.write("Stage evidence transition space=\(current.space) beforeVisible=\(previous.snapshot.visible.sorted()) " +
+                      "afterVisible=\(current.visible.sorted()) beforeGroups=\(previous.snapshot.groups.map { $0.sorted() }) " +
+                      "afterGroups=\(current.groups.map { $0.sorted() }) tracked=\(tracked) settledHeuristic=true")
+        } else {
+            log.write("Stage evidence baseline phase=\(phase) space=\(current.space) visible=\(current.visible.sorted()) " +
+                      "groups=\(current.groups.map { $0.sorted() }) settledHeuristic=true")
+        }
+        let after = captureStageEvidence(reading, phase: phase, additional: Set(tracked))
+        guard mac.canContinue() else { return }
+        guard after.coherent else {
+            // Do not promote a raced sample. Retain the prior
+            // checkpoint and require a fresh dwell before another attempt.
+            stageEvidenceSettle.reset()
+            report("Stage evidence sample inconclusive — awaiting stable reading")
+            return
+        }
+        if let previous, sameSpace, previous.coherent {
+            logStageEvidenceComparison(before: previous, after: after, ids: tracked)
+        }
+        baseline = current
         stageEvidenceBaseline = after
-        report("Stage evidence sampled — no recovery actions")
+        report(previous == nil ? "Stage evidence armed — read-only" :
+            "Stage evidence sampled — no recovery actions")
     }
 
     // Called only before any transaction exists. A hold cannot turn an
