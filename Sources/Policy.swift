@@ -140,7 +140,7 @@ struct StageEvidenceInventorySelection: Equatable {
 // Diagnostic classification only. An alternate AX record is still AX, not an
 // independent native group identifier. Never use it for recovery authorization.
 enum StageEvidenceGroupRecord: String {
-    case actionable, nonActionableMatchesStrip, nonActionableOutsideStrip
+    case actionable, actionableOutsideExposedGroups, nonActionableMatchesStrip, nonActionableOutsideStrip
     case nonActionablePartialOverlap, malformed, empty
 
     static func classify(_ orderedIDs: [WindowID], actionable: Bool,
@@ -148,7 +148,7 @@ enum StageEvidenceGroupRecord: String {
         if orderedIDs.isEmpty { return .empty }
         let ids = Set(orderedIDs)
         guard !ids.contains(0), ids.count == orderedIDs.count else { return .malformed }
-        if actionable { return .actionable }
+        if actionable { return exposedGroups.contains(ids) ? .actionable : .actionableOutsideExposedGroups }
         if exposedGroups.contains(ids) { return .nonActionableMatchesStrip }
         let exposed = exposedGroups.reduce(into: Set<WindowID>()) { $0.formUnion($1) }
         return ids.isDisjoint(with: exposed) ? .nonActionableOutsideStrip : .nonActionablePartialOverlap
