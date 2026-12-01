@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import Darwin
 
 #if !STAGEGUARD_BUILD_PROVENANCE
 private let stageGuardBuildRevision = "unknown"
@@ -101,6 +102,7 @@ final class Engine {
     private let statusSelection = CancellationGeneration()
     private var appliedStatusSelection: UInt64 = 0
     private var reportRevision: UInt64 = 0
+    private var controlProbeStopped = true
     let log = Log()
     private var timer: DispatchSourceTimer?
     private var mode: Mode = .paused
@@ -290,7 +292,7 @@ final class Engine {
             if value == .dragDiagnostic {
                 self.log.write("Drag diagnostic session selected session=\(generation) phase=awaitingBaseline")
             }
-            self.stopStageEvidenceProbe(reason: "modeChange")
+            self.controlProbeStopped = self.stopStageEvidenceProbe(reason: "modeChange")
             if value == .stageEvidenceDiagnostic {
                 self.startStageEvidenceProbe(generation: generation, reason: "modeChange")
             }
@@ -300,6 +302,47 @@ final class Engine {
             timer.schedule(deadline: .now(), repeating: .milliseconds(450), leeway: .milliseconds(100))
             timer.setEventHandler { [weak self] in self?.tick() }
             self.timer = timer; timer.resume()
+        }
+    }
+
+    // A reply is a snapshot taken on the engine queue after the requested
+    // selection, not merely a receipt by the menu or notification handler.
+    func testControlSnapshot(_ request: TestControlRequest,
+                             completion: @escaping ([String: String]) -> Void) {
+        queue.async { [weak self] in
+            guard let self, ProcessInfo.processInfo.systemUptime < request.deadline else { return }
+            let selection = self.appliedStatusSelection
+            let generation = self.appliedGeneration
+            guard self.statusSelection.permits(selection),
+                  self.cancellation.permits(generation) else { return }
+            let mode = self.mode
+            let timerActive = self.timer != nil
+            let pending = self.transaction != nil || self.emptyStripTransition != nil
+            let baselineReady = self.baseline != nil
+            let probeStopped = self.controlProbeStopped && mode != .stageEvidenceDiagnostic
+            let ok: Bool
+            switch request.command {
+            case .status: ok = true
+            case .observe: ok = mode == .observe && timerActive && !pending && probeStopped
+            case .pause: ok = mode == .paused && !timerActive && !pending && probeStopped
+            }
+            let fields = [
+                "request": request.id.uuidString, "command": request.command.rawValue,
+                "pid": String(ProcessInfo.processInfo.processIdentifier),
+                "revision": stageGuardBuildRevision, "result": ok ? "ok" : "unconfirmed",
+                "mode": mode.rawValue, "generation": String(generation),
+                "baselineReady": String(baselineReady), "timerActive": String(timerActive),
+                "pending": String(pending), "probeStopped": String(probeStopped)
+            ]
+            self.log.write("Test control snapshot request=\(request.id.uuidString) command=\(request.command.rawValue) " +
+                           "result=\(fields["result"]!) mode=\(mode.rawValue) generation=\(generation) " +
+                           "baselineReady=\(baselineReady) timerActive=\(timerActive) pending=\(pending) probeStopped=\(probeStopped)")
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.statusSelection.permits(selection),
+                      self.cancellation.permits(generation),
+                      ProcessInfo.processInfo.systemUptime < request.deadline else { return }
+                completion(fields)
+            }
         }
     }
 
@@ -1321,6 +1364,76 @@ final class Engine {
     }
 }
 
+// Local-session distributed notifications are a testbench transport, not
+// an authentication boundary. No command can arm a mutating recovery mode.
+// Delivery is not guaranteed; the client requires a matching bounded reply.
+private enum TestControlTransport {
+    static let request = Notification.Name("local.stageguard.test-control.request.v1")
+    static let reply = Notification.Name("local.stageguard.test-control.reply.v1")
+}
+
+private final class TestControlClient: NSObject {
+    let id = UUID()
+    let command: TestControlCommand
+    let pid: Int32
+    var response: [String: String]?
+
+    init(command: TestControlCommand, pid: Int32) {
+        self.command = command
+        self.pid = pid
+    }
+
+    @objc func received(_ note: Notification) {
+        guard let fields = note.userInfo as? [String: String],
+              fields["request"] == id.uuidString,
+              fields["command"] == command.rawValue,
+              fields["pid"] == String(pid),
+              fields["revision"] == stageGuardBuildRevision,
+              response == nil else { return }
+        response = fields
+    }
+
+    static func run(_ command: TestControlCommand) -> Int32 {
+        // Do not address a different installed copy or a different user session.
+        guard stageGuardBuildRevision != "unknown", let identifier = Bundle.main.bundleIdentifier else {
+            print("control-unavailable: unknown build or bundle identity")
+            return 2
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let path = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+            .filter { !$0.isTerminated && $0.processIdentifier != ownPID }
+        guard matches.count == 1, let target = matches.first,
+              target.bundleURL?.resolvingSymlinksInPath() == path else {
+            print("control-unavailable: require one running instance at this bundle path")
+            return 2
+        }
+        let client = TestControlClient(command: command, pid: target.processIdentifier)
+        let center = DistributedNotificationCenter.default()
+        let object = String(target.processIdentifier)
+        center.addObserver(client, selector: #selector(TestControlClient.received(_:)),
+                           name: TestControlTransport.reply, object: object,
+                           suspensionBehavior: .deliverImmediately)
+        defer { center.removeObserver(client) }
+        let deadline = ProcessInfo.processInfo.systemUptime + TestControlRequest.timeout
+        center.postNotificationName(TestControlTransport.request, object: object, userInfo: [
+            "request": client.id.uuidString, "command": command.rawValue,
+            "revision": stageGuardBuildRevision, "deadline": deadline
+        ], deliverImmediately: true)
+        while client.response == nil, ProcessInfo.processInfo.systemUptime < deadline {
+            _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+        }
+        guard let fields = client.response else {
+            print("control-timeout: no matching engine reply; mode unconfirmed")
+            return 2
+        }
+        let keys = ["result", "command", "mode", "pid", "generation",
+                    "baselineReady", "timerActive", "pending", "probeStopped", "request"]
+        print("control " + keys.map { "\($0)=\(fields[$0] ?? "unknown")" }.joined(separator: " "))
+        return fields["result"] == "ok" ? 0 : 2
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let engine = Engine()
     private var item: NSStatusItem!
@@ -1328,6 +1441,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let status = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
     private var choices: [Mode: NSMenuItem] = [:]
     private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
+    private let testControls: Bool
+    private var controlRequests: [UUID: TimeInterval] = [:]
+
+    init(testControls: Bool) {
+        self.testControls = testControls
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -1371,7 +1491,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                         object: nil, queue: .main) { [weak self] _ in self?.engine.invalidate() }
         tokens.append((center2, token))
         engine.diagnosePermissions(reason: "launch")
-        select(.observe) // Every launch starts with no mutations.
+        select(testControls ? .paused : .observe) // Every launch starts with no mutations.
+        if testControls {
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(receiveTestControl(_:)),
+                name: TestControlTransport.request,
+                object: String(ProcessInfo.processInfo.processIdentifier),
+                suspensionBehavior: .deliverImmediately)
+        }
+    }
+
+    @objc private func receiveTestControl(_ note: Notification) {
+        guard let info = note.userInfo,
+              let id = info["request"] as? String,
+              let command = info["command"] as? String,
+              let revision = info["revision"] as? String,
+              let deadline = info["deadline"] as? Double else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.testControls, revision == stageGuardBuildRevision,
+                  let request = TestControlRequest.parse(id: id, command: command, deadline: deadline,
+                      now: ProcessInfo.processInfo.systemUptime) else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.controlRequests = self.controlRequests.filter { $0.value > now }
+            guard self.controlRequests.count < 64, self.controlRequests[request.id] == nil else { return }
+            self.controlRequests[request.id] = request.deadline
+            // Never route arbitrary mode names through select().
+            switch request.command {
+            case .status: break
+            case .observe:
+                if self.mode != .observe { self.select(.observe) }
+            case .pause:
+                if self.mode != .paused { self.select(.paused) }
+            }
+            self.engine.testControlSnapshot(request) { fields in
+                DistributedNotificationCenter.default().postNotificationName(TestControlTransport.reply,
+                    object: String(ProcessInfo.processInfo.processIdentifier),
+                    userInfo: fields, deliverImmediately: true)
+            }
+        }
     }
     private func select(_ value: Mode) {
         mode = value
@@ -1409,11 +1566,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) {
         for (center, token) in tokens { center.removeObserver(token) }
+        if testControls { DistributedNotificationCenter.default().removeObserver(self) }
     }
 }
 
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.setActivationPolicy(.accessory)
-app.delegate = delegate
-app.run()
+let invocation = TestControlInvocation.parse(Array(CommandLine.arguments.dropFirst()))
+switch invocation {
+case .command(let command):
+    exit(TestControlClient.run(command))
+case .invalid:
+    print("Usage: StageGuard [--test-controls | --control status|observe|pause]")
+    exit(64)
+case .normalLaunch, .testLaunch:
+    let app = NSApplication.shared
+    let delegate = AppDelegate(testControls: invocation == .testLaunch)
+    app.setActivationPolicy(.accessory)
+    app.delegate = delegate
+    // NSApplication's delegate is not strongly retained by AppKit.
+    withExtendedLifetime(delegate) { app.run() }
+}
