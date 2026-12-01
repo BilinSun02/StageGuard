@@ -12,7 +12,7 @@ revision_source=unlabelled
 if [[ -e .git ]]; then
     revision="$(git rev-parse HEAD)"
     revision_source=gitHEAD
-elif [[ "$(basename "$PWD")" =~ ^StageGuard-([0-9a-f]{40})$ ]]; then
+elif [[ "$(basename "$PWD")" =~ ^[Ss]tage[Gg]uard-([0-9a-f]{40})$ ]]; then
     revision="${BASH_REMATCH[1]}"
     revision_source=archiveDirectory
 fi
