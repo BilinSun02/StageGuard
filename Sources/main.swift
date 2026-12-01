@@ -3,6 +3,7 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 import Darwin
+import MachO
 
 #if !STAGEGUARD_BUILD_PROVENANCE
 private let stageGuardBuildRevision = "unknown"
@@ -1393,19 +1394,46 @@ private final class TestControlClient: NSObject {
         response = fields
     }
 
+    private static func currentExecutableURL() -> URL? {
+        var size: UInt32 = 1024
+        var buffer = [CChar](repeating: 0, count: Int(size))
+        let first = buffer.withUnsafeMutableBufferPointer { _NSGetExecutablePath($0.baseAddress!, &size) }
+        if first != 0 {
+            guard size > 0, size <= 65536 else { return nil }
+            buffer = [CChar](repeating: 0, count: Int(size))
+            guard buffer.withUnsafeMutableBufferPointer({ _NSGetExecutablePath($0.baseAddress!, &size) }) == 0
+            else { return nil }
+        }
+        guard buffer.contains(0) else { return nil }
+        let path = String(cString: buffer)
+        guard path.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
     static func run(_ command: TestControlCommand) -> Int32 {
-        // Do not address a different installed copy or a different user session.
-        guard stageGuardBuildRevision != "unknown", let identifier = Bundle.main.bundleIdentifier else {
-            print("control-unavailable: unknown build or bundle identity")
+        // The CLI is not a LaunchServices-launched GUI app. Do not assume
+        // Bundle.main points to its enclosing .app, or trust argv[0].
+        guard stageGuardBuildRevision != "unknown" else {
+            print("control-unavailable: unknown embedded build revision")
+            return 2
+        }
+        guard let executable = currentExecutableURL() else {
+            print("control-unavailable: executable path unavailable")
+            return 2
+        }
+        guard let identity = TestControlBundleIdentity.resolve(executableURL: executable) else {
+            print("control-unavailable: executable is not in a verified StageGuard bundle")
             return 2
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let path = Bundle.main.bundleURL.resolvingSymlinksInPath()
-        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: TestControlBundleIdentity.identifier)
             .filter { !$0.isTerminated && $0.processIdentifier != ownPID }
-        guard matches.count == 1, let target = matches.first,
-              target.bundleURL?.resolvingSymlinksInPath() == path else {
-            print("control-unavailable: require one running instance at this bundle path")
+        guard matches.count == 1, let target = matches.first else {
+            print("control-unavailable: require exactly one running StageGuard instance; found \(matches.count)")
+            return 2
+        }
+        guard identity.matches(bundle: target.bundleURL, executable: target.executableURL) else {
+            print("control-unavailable: running bundle or executable identity differs")
             return 2
         }
         let client = TestControlClient(command: command, pid: target.processIdentifier)
