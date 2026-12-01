@@ -155,6 +155,51 @@ enum StageEvidenceGroupRecord: String {
     }
 }
 
+// Diagnostic-only comparison of observed projections, not native group identity.
+// "Unrepresented" means absent from both observed sets, not closed or overflow.
+struct StageEvidenceProjectionDelta: Equatable {
+    let visibleToStrip: Set<WindowID>
+    let stripToVisible: Set<WindowID>
+    let becameUnrepresented: Set<WindowID>
+    let becameRepresented: Set<WindowID>
+    let removedExposedGroups: Set<Set<WindowID>>
+    let addedExposedGroups: Set<Set<WindowID>>
+
+    static func compare(before: Snapshot, after: Snapshot) -> Self? {
+        guard before.space == after.space else { return nil }
+        func stripIDs(_ snapshot: Snapshot) -> Set<WindowID>? {
+            var seen = Set<WindowID>()
+            guard !snapshot.visible.contains(0) else { return nil }
+            for group in snapshot.groups {
+                guard !group.isEmpty, !group.contains(0),
+                      seen.isDisjoint(with: group),
+                      snapshot.visible.isDisjoint(with: group) else { return nil }
+                seen.formUnion(group)
+            }
+            return seen
+        }
+        guard let oldStrip = stripIDs(before), let newStrip = stripIDs(after) else { return nil }
+        let oldRepresented = before.visible.union(oldStrip)
+        let newRepresented = after.visible.union(newStrip)
+        return Self(visibleToStrip: before.visible.intersection(newStrip),
+                    stripToVisible: oldStrip.intersection(after.visible),
+                    becameUnrepresented: oldRepresented.subtracting(newRepresented),
+                    becameRepresented: newRepresented.subtracting(oldRepresented),
+                    removedExposedGroups: before.groups.subtracting(after.groups),
+                    addedExposedGroups: after.groups.subtracting(before.groups))
+    }
+
+    var diagnostic: String {
+        func ordered(_ groups: Set<Set<WindowID>>) -> [[WindowID]] {
+            groups.map { $0.sorted() }.sorted { $0.lexicographicallyPrecedes($1) }
+        }
+        return "visibleToStrip=\(visibleToStrip.sorted()) stripToVisible=\(stripToVisible.sorted()) " +
+            "becameUnrepresented=\(becameUnrepresented.sorted()) becameRepresented=\(becameRepresented.sorted()) " +
+            "removedExposedGroups=\(ordered(removedExposedGroups)) addedExposedGroups=\(ordered(addedExposedGroups)) " +
+            "nativeGroupContinuity=unproven authorizationUse=none"
+    }
+}
+
 enum StageEvidencePolicy {
     static let maximumWindowIDs = 16
     static let maximumInventoryIDs = 16
