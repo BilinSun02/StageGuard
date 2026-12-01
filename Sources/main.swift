@@ -97,6 +97,10 @@ final class Engine {
     private let stageManagerLogProbe = StageManagerLogProbe()
     private let cancellation = CancellationGeneration()
     private var appliedGeneration: UInt64 = 0
+    private var dragSession = DragDiagnosticSession()
+    private let statusSelection = CancellationGeneration()
+    private var appliedStatusSelection: UInt64 = 0
+    private var reportRevision: UInt64 = 0
     let log = Log()
     private var timer: DispatchSourceTimer?
     private var mode: Mode = .paused
@@ -114,13 +118,31 @@ final class Engine {
     var onStatus: ((String) -> Void)?
 
     private func report(_ status: String) {
+        reportRevision &+= 1
         guard status != lastStatus else { return }
         lastStatus = status
         log.write(status)
-        DispatchQueue.main.async { [weak self] in self?.onStatus?(status) }
+        let selection = appliedStatusSelection
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.statusSelection.permits(selection) else { return }
+            self.onStatus?(status)
+        }
+    }
+
+    // Keep the diagnostic menu selection visible, but remove its authorization
+    // and stop polling. Only an explicit selection starts another session.
+    private func finishDragSession(_ detail: String) {
+        guard mode == .dragDiagnostic, dragSession.phase == .terminal else { return }
+        timer?.cancel(); timer = nil
+        reset()
+        log.write("Drag diagnostic session terminal session=\(String(describing: dragSession.generation)) reason=\(detail) rearm=explicit")
+        report("Drag diagnostic session ended — \(detail); reselect to arm")
     }
 
     private func reset() {
+        // A safety reset ends a standard diagnostic, even before submission.
+        // The explicit mode-selection path grants a fresh session separately.
+        dragSession.terminate()
         mac.endAXObservation()
         baseline = nil
         baselineReading = nil
@@ -255,12 +277,19 @@ final class Engine {
     }
 
     func setMode(_ value: Mode) {
+        let selection = statusSelection.cancel()
         let generation = cancellation.cancel()
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.statusSelection.permits(selection) else { return }
             self.timer?.cancel(); self.timer = nil
             self.appliedGeneration = generation
+            self.appliedStatusSelection = selection
             self.mode = value; self.reset(); self.cooldownUntil = 0
+            self.dragSession.select(generation: value == .dragDiagnostic ? generation : nil)
+            self.lastStatus = ""
+            if value == .dragDiagnostic {
+                self.log.write("Drag diagnostic session selected session=\(generation) phase=awaitingBaseline")
+            }
             self.stopStageEvidenceProbe(reason: "modeChange")
             if value == .stageEvidenceDiagnostic {
                 self.startStageEvidenceProbe(generation: generation, reason: "modeChange")
@@ -279,7 +308,11 @@ final class Engine {
         let generation = cancellation.cancel()
         queue.async {
             self.appliedGeneration = generation
+            let endedDragSession = self.mode == .dragDiagnostic && self.dragSession.isActive
             self.reset()
+            if endedDragSession {
+                self.finishDragSession("baseline invalidated")
+            }
             self.cooldownUntil = ProcessInfo.processInfo.systemUptime + 1.5
             if self.mode == .stageEvidenceDiagnostic && self.cancellation.permits(generation) {
                 self.stopStageEvidenceProbe(reason: "baselineInvalidated")
@@ -295,6 +328,7 @@ final class Engine {
             self.mode = .paused
             let stopped = self.stopStageEvidenceProbe(reason: "quit")
             self.reset()
+            self.dragSession.select(generation: nil)
             guard stopped else {
                 self.report("Quit deferred — diagnostic child still running; retry Quit")
                 return
@@ -306,8 +340,20 @@ final class Engine {
     private func tick() {
         let generation = appliedGeneration
         guard mode != .paused, cancellation.permits(generation) else { return }
+        guard mode != .dragDiagnostic || dragSession.isActive else { return }
+        let startingReportRevision = reportRevision
         mac.canContinue = { [cancellation] in cancellation.permits(generation) }
         defer {
+            if mode == .dragDiagnostic {
+                if dragSession.phase == .consumed && transaction == nil {
+                    dragSession.terminate()
+                }
+                if dragSession.phase == .terminal {
+                    let detail = reportRevision != startingReportRevision
+                        ? lastStatus : "authorization ended; inspect logs"
+                    finishDragSession(detail)
+                }
+            }
             if transaction == nil && emptyStripTransition == nil { mac.endAXObservation() }
         }
         let axTrusted = AXIsProcessTrusted()
@@ -434,6 +480,11 @@ final class Engine {
                 log.write("Strip unavailable grace expired action=stableRebaseOnly noMutation=true " +
                           "previousVisible=\(baseline.visible.sorted()) currentVisible=\(current.visible.sorted()) " +
                           "space=\(current.space)")
+                if mode == .dragDiagnostic {
+                    reset()
+                    report("Drag diagnostic stopped — strip unavailable")
+                    return
+                }
             case .available:
                 break
             }
@@ -823,6 +874,14 @@ final class Engine {
         }
 
         guard let previous = baseline else {
+            if mode == .dragDiagnostic {
+                guard dragSession.establishBaseline(generation: generation) else {
+                    reset()
+                    report("Drag diagnostic refused — session baseline authorization unavailable")
+                    return
+                }
+                log.write("Drag diagnostic session armed session=\(generation) visible=\(current.visible.sorted())")
+            }
             baseline = current
             baselineReading = reading
             log.write("baseline space=\(current.space) visible=\(current.visible.sorted()) groups=\(current.groups.map { $0.sorted() }) \(reading.diagnostics)")
@@ -838,7 +897,13 @@ final class Engine {
         baselineReading = reading
         let candidates = MergePolicy.candidates(previous: previous, current: current)
         log.write("transition space=\(current.space) before=\(previous.visible.sorted()) after=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) candidates=\(candidates.map { $0.sorted() }) \(reading.diagnostics)")
-        guard let group = candidates.first else { return }
+        guard let group = candidates.first else {
+            if mode == .dragDiagnostic {
+                reset()
+                report("Drag diagnostic stopped — first settled transition had no eligible group")
+            }
+            return
+        }
         if mode == .observe { report("Observed displacement — would merge \(group.sorted())"); return }
         if mode.isDragDiagnostic {
             scheduleDragDiagnostic(group, previous: previous, previousReading: previousReading, reading: reading)
@@ -1023,6 +1088,14 @@ final class Engine {
     private func scheduleDragDiagnostic(_ group: Set<WindowID>, previous: Snapshot,
                                          previousReading: Reading?, reading: Reading,
                                          retainingObservation: AXObservationIdentity? = nil) {
+        if mode == .dragDiagnostic {
+            guard transaction == nil, dragSession.consume(generation: appliedGeneration) else {
+                reset()
+                report("Drag diagnostic refused — session authorization unavailable")
+                return
+            }
+            log.write("Drag diagnostic session consumed session=\(appliedGeneration) group=\(group.sorted())")
+        }
         let owners = Set(reading.windows.map(\.pid))
         let initialPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let foreground = ForegroundGate(owners: owners, initialPID: initialPID)
@@ -1030,6 +1103,7 @@ final class Engine {
         guard foreground.state != .cancelled,
               initialPID.map({ owners.contains($0) || oldOwners.contains($0) }) ?? true else {
             log.write("Drag diagnostic refused reason=unrelatedForegroundOrNoDestinationOwners noInputPosted=true")
+            if mode == .dragDiagnostic { report("Drag diagnostic refused — unrelated foreground or no destination owners") }
             return
         }
         let extended = mode == .dragInterruptionTest || mode == .dragWitnessOnly
@@ -1042,6 +1116,7 @@ final class Engine {
         guard observerStatus == "active", mac.axObservationSafe() else {
             log.write("Drag diagnostic refused reason=pendingObserverUnavailableOrInterrupted observer=\(observerStatus) noInputPosted=true" +
                       (extended ? " " + mac.quietObservationDiagnostics() : ""))
+            if mode == .dragDiagnostic { report("Drag diagnostic refused — pending observer unavailable or interrupted") }
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
