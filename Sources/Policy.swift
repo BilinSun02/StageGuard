@@ -94,10 +94,17 @@ enum WindowSpaceRelation: String {
 
 // Diagnostic-only identity of a reading. Button order is AX traversal order,
 // not a claim about thumbnail geometry; window order is CG metadata.
+struct StageEvidenceWindowOwner: Equatable {
+    let id: WindowID
+    let pid: Int32
+}
+
 struct StageEvidenceReadingKey: Equatable {
     let snapshot: Snapshot
     let orderedGroups: [[WindowID]]
     let frontToBack: [WindowID]
+    let foregroundPID: Int32?
+    let visibleOwners: [StageEvidenceWindowOwner]
 }
 
 struct StageEvidenceSettleGate {
