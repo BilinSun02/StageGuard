@@ -11,4 +11,6 @@ Luna opens the intended chat and starts the exchange with the immediate question
 
 Sol gives Luna a focused trial, the evidence to collect, and a clear stop condition. Luna performs the authorized work and returns the observed result or a specific blocker. If Luna sees a conflict with the evidence, the user's constraints, or what the desktop can do, it raises the issue with Sol and pauses the disputed action while they resolve it.
 
+**Continuation rule (human, 2026-12-01):** Sol must explicitly distinguish ending an experiment or restricting guest interaction from ending Luna's overall coordination assignment. Luna can interpret isolated stop wording literally and exit the agentic loop prematurely. Every handoff should specify the exact stop scope, ongoing constraints, and a concrete next authorized action or blocker. After reporting a bounded result, Luna reads the coordinator's reply and continues the next authorized assignment; no further guest testing means no guest interaction, not no further project work. Do not bypass actual approval or capability limits. See the explicit continuation and stop scope protocol in AGENTS.md.
+
 If an agent's access or budget changes, revisit the assignments and use the general handoff protocol to transfer current work and outstanding messages.
