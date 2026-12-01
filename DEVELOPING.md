@@ -18,6 +18,8 @@ Accessibility trust, event posting and input monitoring are separate capabilitie
 
 Use the current authorized test bench and disposable windows. Record macOS version, exact build, mode, actual stage membership, bounds, foreground and observable focus before and after. Keep input idle during baseline trials. Test interruption separately and establish that input reached the guest during the relevant interval. Pause between or after trials. Never substitute a guessed target or treat a window’s appearance as proof of stage membership.
 
+When Computer Use operates a VM or Screen Sharing session, ordinary app lookups such as `getApp("Console")` or `getApp("Terminal")` resolve on the controller Mac. Use the authorized VM/remote-desktop window to open and operate the target's own Console or Terminal, and verify fresh target provenance before interpreting logs. A controller Console is not a substitute for target runtime evidence. Prefer the target's flat StageGuard log when feasible. See [AGENTS.md](AGENTS.md) for controller/target routing and current UTM preference.
+
 The user currently prefers UTM rather than Screen Sharing. The user has explicitly said never to turn off Screen Sharing High Performance mode, which affects dynamic resolution. The one-off restriction against standalone Shift input in the current test assignment is not a general prohibition on the product’s existing Shift fallback.
 
 ## Changes and evidence
