@@ -1263,6 +1263,8 @@ final class MacStage {
         var scheduled = 1
         var outsideStripRecords = 0
         var partialOverlapRecords = 0
+        var actionableOutsideRecords = 0
+        var foreignOwnerEdges = 0
         var seen: [AXUIElement] = []
         var visited = 0
         var failures = 0
@@ -1275,6 +1277,13 @@ final class MacStage {
             guard visited < 80, depth <= 16, safe() else { truncated = true; break }
             if let previous = seen.firstIndex(where: { CFEqual($0, element) }) {
                 log("Stage evidence AX edge phase=\(phase) from=\(parent) via=\(edge) to=\(previous + 1) reused=true")
+                continue
+            }
+            // Do not traverse into other applications through focus links.
+            var owner: pid_t = 0
+            guard AXUIElementGetPid(element, &owner) == .success, owner == cachedPID else {
+                foreignOwnerEdges += 1
+                log("Stage evidence AX edge phase=\(phase) from=\(parent) via=\(edge) status=foreignOrUnknownOwner")
                 continue
             }
             seen.append(element)
@@ -1312,6 +1321,7 @@ final class MacStage {
             if let ordered {
                 let record = StageEvidenceGroupRecord.classify(ordered, actionable: actionable,
                     exposedGroups: exposedGroups)
+                if record == .actionableOutsideExposedGroups { actionableOutsideRecords += 1 }
                 if record == .nonActionableOutsideStrip { outsideStripRecords += 1 }
                 if record == .nonActionablePartialOverlap { partialOverlapRecords += 1 }
                 log("Stage evidence AX groupRecord phase=\(phase) node=\(visited) ids=\(ordered) " +
@@ -1329,7 +1339,7 @@ final class MacStage {
                 "attributes=\(attributes.sorted()) parameterized=\(parameterized.sorted()) actions=\(actionNames)")
             guard safe() else { truncated = true; break }
 
-            for name in edges where attributes.contains(name) {
+            for name in edges.reversed() where attributes.contains(name) {
                 var raw: CFTypeRef?
                 let error = AXUIElementCopyAttributeValue(element, name as CFString, &raw)
                 guard safe() else { truncated = true; break }
@@ -1353,7 +1363,8 @@ final class MacStage {
         }
         log("Stage evidence AX schema summary phase=\(phase) visited=\(visited) truncated=\(truncated) " +
             "failures=\(failures) scheduled=\(scheduled) nonActionableOutsideStrip=\(outsideStripRecords) " +
-            "nonActionablePartialOverlap=\(partialOverlapRecords) startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
+            "nonActionablePartialOverlap=\(partialOverlapRecords) actionableOutsideExposedGroups=\(actionableOutsideRecords) " +
+            "foreignOrUnknownOwnerEdges=\(foreignOwnerEdges) startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
             "stageGroupContinuity=unproven authorizationUse=none")
     }
 
