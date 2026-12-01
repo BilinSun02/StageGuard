@@ -274,7 +274,7 @@ struct DragRestorationResult {
         "restoredWindows=\(restoredWindows.sorted()) failedWindows=\(failedWindows.sorted()) " +
         "windowDetails=\(windowDetails) focusRestored=\(focusRestored) " +
         "complete=\(complete) verificationScope=returnedMembersAndSelectedDestination " +
-        "focusScope=window stackingVerified=false occlusionVerified=false companionGeometryVerified=false reason=\(reason)"
+        "focusScope=window stacking=unchecked occlusion=unchecked companionGeometry=unchecked reason=\(reason)"
     }
 }
 
