@@ -204,3 +204,37 @@ let rearmRequest = request(faulted.snapshot().generation)
 precondition(!faulted.approve(rearmRequest, lifetime: 5))
 precondition(faulted.activate(rearmRequest, lifetime: 10) == .refused)
 print("PASS: faulted policy refuses valid approval after cleanup")
+
+// Authentication challenge lifecycle: these booleans are mock OS outcomes,
+// not evidence of successful native biometric authentication.
+var challengeNow: TimeInterval = 500
+let challengePolicy = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
+    generation: 100, modes: ["preserve"], clock: { challengeNow })
+precondition(challengePolicy.beginApprovalChallenge(mode: "unknown") == nil)
+let deniedChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+precondition(challengePolicy.beginApprovalChallenge(mode: "preserve") == nil)
+precondition(challengePolicy.activate(deniedChallenge, lifetime: 10) == .refused)
+precondition(!challengePolicy.completeApprovalChallenge(deniedChallenge, authenticated: false))
+precondition(!challengePolicy.completeApprovalChallenge(deniedChallenge, authenticated: true))
+let cancelledChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+precondition(challengePolicy.cancel() == 101)
+precondition(!challengePolicy.completeApprovalChallenge(cancelledChallenge, authenticated: true))
+let expiredChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+challengeNow += 30
+precondition(!challengePolicy.completeApprovalChallenge(expiredChallenge, authenticated: true))
+let approvedChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+precondition(!challengePolicy.completeApprovalChallenge(request(101), authenticated: true))
+precondition(challengePolicy.completeApprovalChallenge(approvedChallenge, authenticated: true))
+precondition(!challengePolicy.completeApprovalChallenge(approvedChallenge, authenticated: true))
+precondition(challengePolicy.activate(approvedChallenge, lifetime: 10) == .committed(102))
+precondition(challengePolicy.activate(approvedChallenge, lifetime: 10) == .historical(102))
+challengePolicy.pause()
+let nearExpiry = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+challengeNow += 29
+precondition(challengePolicy.completeApprovalChallenge(nearExpiry, authenticated: true))
+challengeNow += 1
+precondition(challengePolicy.activate(nearExpiry, lifetime: 10) == .refused)
+let pausedChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+challengePolicy.pause()
+precondition(!challengePolicy.completeApprovalChallenge(pausedChallenge, authenticated: true))
+print("PASS: bound authentication challenges reject cancellation, expiry, denial and replay")
