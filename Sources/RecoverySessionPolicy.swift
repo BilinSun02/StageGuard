@@ -22,6 +22,9 @@ final class RecoverySessionPolicy {
     private let modes: Set<String>
     private let clock: () -> TimeInterval
     private var generation: UInt64
+    private let expiryQueue = DispatchQueue(label: "local.stageguard.policy.expiry")
+    private var expiryTimer: DispatchSourceTimer?
+    private let onExpiry: () -> Void
     private var approval: (Request, TimeInterval)?
     private var session: (Request, TimeInterval)?
     private var results: [UUID: (Request, UInt64)] = [:]
@@ -30,13 +33,15 @@ final class RecoverySessionPolicy {
 
     init(instance: UUID = UUID(), pid: Int32, revision: String,
          generation: UInt64, modes: Set<String>,
-         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         onExpiry: @escaping () -> Void = {}) {
         self.instance = instance
         self.pid = pid
         self.revision = revision
         self.generation = generation
         self.modes = modes
         self.clock = clock
+        self.onExpiry = onExpiry
     }
 
     private func locked<T>(_ body: () -> T) -> T {
@@ -58,6 +63,31 @@ final class RecoverySessionPolicy {
         }
     }
 
+    private func scheduleExpiry(_ deadline: TimeInterval) {
+        expiryTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: expiryQueue)
+        timer.schedule(deadline: .now() + max(0, deadline - clock()))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let expired = self.locked {
+                let wasActive = self.session != nil
+                self.expire(self.clock())
+                if let next = self.session?.1 ?? self.approval?.1 {
+                    self.scheduleExpiry(next)
+                } else {
+                    self.expiryTimer?.cancel()
+                    self.expiryTimer = nil
+                }
+                return wasActive && self.session == nil
+            }
+            if expired { self.onExpiry() }
+        }
+        expiryTimer = timer
+        timer.resume()
+    }
+
+    deinit { expiryTimer?.cancel() }
+
     // Provider boundary, not a public IPC operation.
     func approve(_ r: Request, lifetime: TimeInterval) -> Bool {
         locked {
@@ -66,6 +96,7 @@ final class RecoverySessionPolicy {
                   results[r.id] == nil, results.count < 1024,
                   lifetime.isFinite, lifetime > 0, lifetime <= 30 else { return false }
             approval = (r, now + lifetime)
+            scheduleExpiry(now + lifetime)
             return true
         }
     }
@@ -82,9 +113,16 @@ final class RecoverySessionPolicy {
                   lifetime.isFinite, lifetime > 0, lifetime <= 300 else { return .refused }
             generation += 1
             session = (r, now + lifetime)
+            scheduleExpiry(now + lifetime)
             results[r.id] = (r, generation)
+            acknowledgments[r.id] = Acknowledgment(request: r, committedGeneration: generation, sessionDeadline: now + lifetime)
             return .committed(generation)
         }
+    }
+
+    // Engine integration must use this gate as its sole generation owner.
+    func permits(_ expected: UInt64) -> Bool {
+        locked { expire(clock()); return generation == expected }
     }
 
     func pause() {
@@ -117,6 +155,18 @@ final class RecoverySessionPolicy {
             return true
         }
     }
+
+    struct Acknowledgment: Equatable {
+        let request: Request
+        let committedGeneration: UInt64
+        let sessionDeadline: TimeInterval
+    }
+
+    func acknowledgment(for id: UUID) -> Acknowledgment? {
+        locked { acknowledgments[id] }
+    }
+
+    private var acknowledgments: [UUID: Acknowledgment] = [:]
 
     func snapshot() -> (generation: UInt64, active: Bool, draining: Bool, approved: Bool) {
         locked {
