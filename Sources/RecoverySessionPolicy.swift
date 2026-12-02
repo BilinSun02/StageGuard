@@ -29,7 +29,7 @@ final class RecoverySessionPolicy {
         let expiredGeneration: UInt64
         let cancelledGeneration: UInt64
     }
-    private let onExpiry: (Expiry) -> Void
+    private var onExpiry: (Expiry) -> Void
     private var approval: (Request, TimeInterval)?
     private var session: (Request, TimeInterval)?
     private var results: [UUID: (Request, UInt64)] = [:]
@@ -53,6 +53,23 @@ final class RecoverySessionPolicy {
     private func locked<T>(_ body: () -> T) -> T {
         lock.lock(); defer { lock.unlock() }
         return body()
+    }
+
+    func setExpiryHandler(_ handler: @escaping (Expiry) -> Void) {
+        locked { onExpiry = handler }
+    }
+
+    // Legacy mode admission preserves existing mode selection semantics.
+    // This is cancellation admission, not human authorization.
+    func admitLegacy(generation expected: UInt64) -> UUID? {
+        locked {
+            expire(clock())
+            guard generation == expected, session == nil, inFlight == nil else { return nil }
+            let token = UUID()
+            inFlight = token
+            phase = .ordinary
+            return token
+        }
     }
 
     private func matches(_ r: Request) -> Bool {
