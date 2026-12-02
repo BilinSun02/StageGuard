@@ -151,3 +151,19 @@ for validFirst in [true, false] {
     }
 }
 print("PASS: query expiry, delayed notice, shared cancellation and ordered conflicts")
+let legacy = RecoverySessionPolicy(pid: 42, revision: "test", generation: 80, modes: [])
+let ordinary = legacy.admitLegacy(generation: 80)!
+precondition(legacy.admitLegacy(generation: 80) == nil)
+precondition(legacy.cancel() == 81)
+precondition(legacy.admitLegacy(generation: 80) == nil)
+precondition(legacy.complete(ordinary))
+let press = legacy.admitLegacy(generation: 81, requiresCleanup: true)!
+precondition(legacy.beginPress(press, generation: 81))
+precondition(legacy.permitsGestureProgress(press, generation: 81))
+precondition(legacy.cancel() == 82)
+precondition(!legacy.permitsGestureProgress(press, generation: 81))
+precondition(legacy.admitLegacy(generation: 82) == nil)
+precondition(!legacy.complete(press))
+precondition(legacy.complete(press, cleanupSubmitted: true))
+precondition(!legacy.complete(press, cleanupSubmitted: true))
+print("PASS: legacy native admission and mandatory release accounting")
