@@ -406,6 +406,9 @@ final class Engine {
         guard mode != .dragDiagnostic || dragSession.isActive else { return }
         let startingReportRevision = reportRevision
         mac.canContinue = { [cancellation] in cancellation.permits(generation) }
+        mac.reportPolicyRefusal = { [weak self] operation in
+            self?.log.write("Native mutation policy refused operation=\(operation)")
+        }
         mac.admitMutation = { [cancellation] gesture in
             cancellation.admitLegacy(generation: generation, requiresCleanup: gesture)
         }
@@ -417,7 +420,7 @@ final class Engine {
         }
         mac.finishMutation = { [weak self, cancellation] token, released in
             if !cancellation.complete(token, cleanupSubmitted: released) {
-                _ = cancellation.cancel()
+                // Policy completion already latches the fault and invalidates generation.
                 // Do not clear the in-flight token: cleanup may still be owed.
                 self?.log.write("Native mutation token accounting failed; generation invalidated")
             }
