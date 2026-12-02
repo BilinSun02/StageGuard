@@ -537,6 +537,56 @@ check(holdBounce.observe(current: sparseRecovered, now: 101, safe: true, identit
       readingPID: 1392, livePID: 1392) == .waiting, "empty strip bounce resets stable candidate streak")
 
 
+// Deadline evidence reports the last *evaluated* sample, not a late
+// reading that the policy never evaluated.
+var holdEvidence = sparseHold()
+check(holdEvidence.lastEvaluatedAt == nil && holdEvidence.lastEvaluation == "notSampled",
+      "hold evidence starts unevaluated")
+check(holdEvidence.observe(current: sparseEmpty, now: 100, safe: true, identitiesMatch: true,
+      readingPID: 6351, livePID: 6351) == .waiting &&
+      holdEvidence.lastEvaluation == "sourceNotAccounted" &&
+      holdEvidence.lastMissing == [161,879,940] && holdEvidence.stableSamples == 0,
+      "empty strip evidence identifies missing source")
+check(holdEvidence.observe(current: sparseRecovered, now: 102.8, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .waiting &&
+      holdEvidence.lastEvaluation == "awaitingSecondCoherentSample" &&
+      holdEvidence.lastAccounted == [161,879,940] && holdEvidence.lastMissing.isEmpty &&
+      holdEvidence.pinnedPID == 1392 && holdEvidence.stableSamples == 1,
+      "first in-budget coherent sample records streak and pinned foreground")
+check(holdEvidence.observe(current: sparseRecovered, now: 103, safe: true, identitiesMatch: true,
+      readingPID: 1392, livePID: 1392) == .refused("deadline") &&
+      holdEvidence.lastEvaluatedAt == 102.8 &&
+      holdEvidence.lastEvaluation == "awaitingSecondCoherentSample" &&
+      holdEvidence.stableSamples == 1,
+      "expiry does not advance eligibility or overwrite last evaluated evidence")
+var evidenceLateStrip = sparseHold()
+_ = evidenceLateStrip.observe(current: sparseEmpty, now: 102.8, safe: true,
+      identitiesMatch: true, readingPID: 1392, livePID: 1392)
+check(evidenceLateStrip.observe(current: sparseRecovered, now: 103.1, safe: true,
+      identitiesMatch: true, readingPID: 1392, livePID: 1392) == .refused("deadline") &&
+      evidenceLateStrip.lastEvaluation == "sourceNotAccounted" &&
+      evidenceLateStrip.lastMissing == [161,879,940] && evidenceLateStrip.stableSamples == 0,
+      "late populated strip is not reported as an evaluated candidate")
+var evidenceForeground = sparseHold()
+check(evidenceForeground.observe(current: sparseRecovered, now: 101, safe: true,
+      identitiesMatch: true, readingPID: 6351, livePID: 6351) == .waiting &&
+      evidenceForeground.lastEvaluation == "foregroundNotPinnedAndMatching" &&
+      evidenceForeground.lastMissing.isEmpty && evidenceForeground.pinnedPID == nil,
+      "complete strip can still be waiting for destination foreground")
+var evidenceReady = sparseHold()
+_ = evidenceReady.observe(current: sparseRecovered, now: 101, safe: true,
+      identitiesMatch: true, readingPID: 1392, livePID: 1392)
+check(evidenceReady.observe(current: sparseRecovered, now: 101.5, safe: true,
+      identitiesMatch: true, readingPID: 1392, livePID: 1392) == .ready([161,879,940]) &&
+      evidenceReady.lastEvaluation == "coherent" && evidenceReady.stableSamples == 2,
+      "second coherent sample retains original ready decision")
+var evidenceVeto = sparseHold()
+check(evidenceVeto.observe(current: sparseRecovered, now: 101, safe: false,
+      identitiesMatch: true, readingPID: 1392, livePID: 1392) == .refused("inputOrCancellation") &&
+      evidenceVeto.lastEvaluatedAt == nil && evidenceVeto.stableSamples == 0,
+      "input veto never evaluates eligibility")
+
+
 func stripIdentity(_ before: Int? = 1, _ after: Int? = 1, owner: Bool? = true,
                    process: Bool? = true, ax: Bool? = true, numbered: Bool = true) -> StripEvidenceIdentity {
     StripEvidenceIdentity.classify(beforeCount: before, afterCount: after, ownerMatches: owner,
