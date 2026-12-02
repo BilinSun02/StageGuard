@@ -9,8 +9,8 @@ exe="$app/Contents/MacOS/StageGuard"
 old=/Users/personal/StageGuard-12a82a0fee18e8435d9fb3dbb6e4d25fe2919445/build/stageguard.app
 oldrev=b475c2fd3546af8767bc45fe727908796b0caa0b
 log="$base/negative.log"
-expected_revision=e0284e557f1b5c69e787cd1d4a4d46af3bbfec4b1
-expected_digest=2969ed724c0ed96bd59e242b9a3f96b95fa841aebc03dd5f8cb66c6267d1c29
+expected_revision=e0284e57f1b5c69e787cd1d4a4d46af3bbfec4b1
+expected_digest=2969ed724c0ed96bde59e242b9a3f96b95fa841aebc03dd5f8cb66c6267d1c29
 fail() { echo "ISOLATED BLOCKED: $*"; exit 2; }
 field() { printf '%s\n' "$1" | grep -Eq "(^| )$2( |$)" || fail "missing field $2"; }
 digest() { shasum -a 256 "$1" | awk '{print $1}'; }
@@ -55,6 +55,9 @@ status() {
 case "$1" in
 prepare)
     [[ -f "$base/prepared" && -f "$base/launch-started" && ! -e "$base/startup" ]] || fail "unexpected prior phase state"
+    [[ "$expected_revision" =~ ^[0-9a-f]{40}$ && "$expected_digest" =~ ^[0-9a-f]{64}$ ]] || fail "invalid pinned digest format"
+    printf 'EXPECTED REVISION=%s SHA256=%s\n' "$expected_revision" "$expected_digest"
+    printf 'STORED REVISION=%s SHA256=%s\n' "$(cat "$base/revision")" "$(cat "$base/probe-digest")"
     [[ "$(cat "$base/revision")" == "$expected_revision" && "$(cat "$base/probe-digest")" == "$expected_digest" ]] || fail "prior provenance mismatch"
     [[ "$(digest "$exe")" == "$expected_digest" ]] || fail "probe executable digest mismatch"
     codesign --verify --strict --verbose=2 "$app"
