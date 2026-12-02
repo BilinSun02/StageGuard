@@ -22,8 +22,8 @@ leaf=3c517723307f1994bfdd33dc5391bd47e4cb6b9c
 fail() { echo "HOLD BLOCKED: $*"; exit 2; }
 digest() { shasum -a 256 "$1" | awk '{print $1}'; }
 field() { printf '%s\n' "$1" | grep -Eq "(^| )$2( |$)" || fail "missing $2"; }
-inventory() { for role in original testbench probe witness; do echo "INVENTORY $role"; "$inv" "$role"; done; }
-zero() { for role in original testbench probe witness; do [[ "$("$inv" "$role")" == 0 ]] || fail "nonzero $role"; done; }
+inventory() { local role; for role in original testbench probe witness; do echo "INVENTORY $role"; "$inv" "$role"; done; }
+zero() { local role; for role in original testbench probe witness; do [[ "$("$inv" "$role")" == 0 ]] || fail "nonzero $role"; done; }
 one() {
     local role="$1" bundle="$2" data other
     data="$("$inv" "$role")"
