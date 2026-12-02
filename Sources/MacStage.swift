@@ -599,6 +599,7 @@ final class MacStage {
     // Engine queue only; the closure consults an independent generation.
     var canContinue: () -> Bool = { false }
     var admitMutation: (Bool) -> UUID? = { _ in nil }
+    var admitDragEvent: (UUID) -> Bool = { _ in false }
     var beginPress: (UUID) -> Bool = { _ in false }
     var finishMutation: (UUID, Bool) -> Void = { _, _ in }
 
@@ -1811,9 +1812,9 @@ final class MacStage {
                 var point = CGPoint(x: original.frame.x, y: original.frame.y)
                 if let value = AXValueCreate(.cgPoint, &point),
                    mutationSafe(target: original, element: element) {
-                    let error = admittedMutation { AXUIElementSetAttributeValue(element, "AXPosition" as CFString, value) } ?? .failure
+                    let error = admittedMutation { AXUIElementSetAttributeValue(element, "AXPosition" as CFString, value) }
                     succeeded = error == .success
-                    detail = "positionAXError=\(error.rawValue)"
+                    detail = error.map { "positionAXError=\($0.rawValue)" } ?? "positionPolicyRefused"
                 } else {
                     succeeded = false
                     detail = "positionValueOrSafetyCheckFailed"
@@ -1832,9 +1833,9 @@ final class MacStage {
                 var size = CGSize(width: original.frame.width, height: original.frame.height)
                 if let value = AXValueCreate(.cgSize, &size),
                    mutationSafe(target: original, element: element) {
-                    let error = admittedMutation { AXUIElementSetAttributeValue(element, "AXSize" as CFString, value) } ?? .failure
+                    let error = admittedMutation { AXUIElementSetAttributeValue(element, "AXSize" as CFString, value) }
                     succeeded = error == .success
-                    detail += " sizeAXError=\(error.rawValue)"
+                    detail += error.map { " sizeAXError=\($0.rawValue)" } ?? " sizePolicyRefused"
                 } else {
                     succeeded = false
                     detail += " sizeValueOrSafetyCheckFailed"
@@ -2318,7 +2319,7 @@ final class MacStage {
         }
         for event in events.dropFirst().dropLast() {
             Thread.sleep(forTimeInterval: 0.012)
-            guard canContinue(), veto.isClean else {
+            guard canContinue(), veto.isClean, admitDragEvent(token) else {
                 interrupted = true
                 return .cancelled
             }
