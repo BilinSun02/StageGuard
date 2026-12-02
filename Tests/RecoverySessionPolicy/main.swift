@@ -210,31 +210,38 @@ print("PASS: faulted policy refuses valid approval after cleanup")
 var challengeNow: TimeInterval = 500
 let challengePolicy = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
     generation: 100, modes: ["preserve"], clock: { challengeNow })
-precondition(challengePolicy.beginApprovalChallenge(mode: "unknown") == nil)
-let deniedChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
-precondition(challengePolicy.beginApprovalChallenge(mode: "preserve") == nil)
+precondition(challengePolicy.beginApprovalChallenge(mode: "unknown", generation: challengePolicy.snapshot().generation) == nil)
+let deniedChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve", generation: challengePolicy.snapshot().generation)!
+precondition(challengePolicy.beginApprovalChallenge(mode: "preserve", generation: challengePolicy.snapshot().generation) == nil)
 precondition(challengePolicy.activate(deniedChallenge, lifetime: 10) == .refused)
 precondition(!challengePolicy.completeApprovalChallenge(deniedChallenge, authenticated: false))
 precondition(!challengePolicy.completeApprovalChallenge(deniedChallenge, authenticated: true))
-let cancelledChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+let cancelledChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve", generation: challengePolicy.snapshot().generation)!
 precondition(challengePolicy.cancel() == 101)
+precondition(challengePolicy.beginApprovalChallenge(mode: "preserve", generation: 100) == nil)
 precondition(!challengePolicy.completeApprovalChallenge(cancelledChallenge, authenticated: true))
-let expiredChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+let expiredChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve", generation: challengePolicy.snapshot().generation)!
 challengeNow += 30
 precondition(!challengePolicy.completeApprovalChallenge(expiredChallenge, authenticated: true))
-let approvedChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+let approvedChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve", generation: challengePolicy.snapshot().generation)!
 precondition(!challengePolicy.completeApprovalChallenge(request(101), authenticated: true))
 precondition(challengePolicy.completeApprovalChallenge(approvedChallenge, authenticated: true))
 precondition(!challengePolicy.completeApprovalChallenge(approvedChallenge, authenticated: true))
 precondition(challengePolicy.activate(approvedChallenge, lifetime: 10) == .committed(102))
+let liveChallengeSession = challengePolicy.controlState()
+precondition(liveChallengeSession.activeSession?.request == approvedChallenge)
+precondition(liveChallengeSession.activeSession?.committedGeneration == 102)
+precondition(!liveChallengeSession.approvalPending)
 precondition(challengePolicy.activate(approvedChallenge, lifetime: 10) == .historical(102))
 challengePolicy.pause()
-let nearExpiry = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+precondition(challengePolicy.controlState().activeSession == nil)
+precondition(challengePolicy.acknowledgment(for: approvedChallenge.id) == liveChallengeSession.activeSession)
+let nearExpiry = challengePolicy.beginApprovalChallenge(mode: "preserve", generation: challengePolicy.snapshot().generation)!
 challengeNow += 29
 precondition(challengePolicy.completeApprovalChallenge(nearExpiry, authenticated: true))
 challengeNow += 1
 precondition(challengePolicy.activate(nearExpiry, lifetime: 10) == .refused)
-let pausedChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve")!
+let pausedChallenge = challengePolicy.beginApprovalChallenge(mode: "preserve", generation: challengePolicy.snapshot().generation)!
 challengePolicy.pause()
 precondition(!challengePolicy.completeApprovalChallenge(pausedChallenge, authenticated: true))
 print("PASS: bound authentication challenges reject cancellation, expiry, denial and replay")
