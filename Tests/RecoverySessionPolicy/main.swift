@@ -17,6 +17,7 @@ precondition(policy.approve(second, lifetime: 5))
 precondition(policy.activate(second, lifetime: 10) == .committed(14))
 precondition(policy.activate(second, lifetime: 10) == .historical(14))
 let token = policy.admit(generation: 14, requiresCleanup: true)!
+precondition(policy.beginPress(token, generation: 14))
 policy.pause()
 precondition(policy.snapshot().draining)
 precondition(policy.admit(generation: 14) == nil)
@@ -39,7 +40,10 @@ print("PASS: recovery session policy sequential regression")
 
 let expiry = DispatchSemaphore(value: 0)
 let concurrent = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
-    generation: 20, modes: ["preserve"], onExpiry: { expiry.signal() })
+    generation: 20, modes: ["preserve"], onExpiry: { notice in
+        precondition(notice.expiredGeneration == 21 && notice.cancelledGeneration == 22)
+        expiry.signal()
+    })
 let candidate = request(20)
 precondition(concurrent.approve(candidate, lifetime: 5))
 let resultLock = NSLock()
@@ -59,3 +63,35 @@ precondition(expiry.wait(timeout: .now() + 5) == .success)
 precondition(!concurrent.permits(21))
 precondition(concurrent.acknowledgment(for: candidate.id) == ack)
 print("PASS: concurrent duplicate activation and autonomous expiry")
+
+for _ in 0..<100 {
+    let gate = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
+        generation: 30, modes: ["preserve"])
+    let r = request(30)
+    precondition(gate.approve(r, lifetime: 5))
+    precondition(gate.activate(r, lifetime: 5) == .committed(31))
+    DispatchQueue.concurrentPerform(iterations: 2) { i in
+        if i == 0 { gate.pause() }
+        else if let t = gate.admit(generation: 31, requiresCleanup: true) {
+            if gate.beginPress(t, generation: 31) {
+                precondition(gate.complete(t, cleanupSubmitted: true))
+            } else {
+                precondition(gate.complete(t))
+            }
+        }
+    }
+    precondition(gate.admit(generation: 31) == nil)
+    precondition(!gate.snapshot().active && !gate.snapshot().draining)
+}
+let conflict = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
+    generation: 40, modes: ["preserve", "other"])
+let approved = request(40)
+let conflicting = RecoverySessionPolicy.Request(instance: instance, pid: 42,
+    revision: "test", generation: 40, mode: "other", id: approved.id)
+precondition(conflict.approve(approved, lifetime: 5))
+DispatchQueue.concurrentPerform(iterations: 2) { i in
+    let result = conflict.activate(i == 0 ? approved : conflicting, lifetime: 5)
+    if i == 1 { precondition(result == .refused) }
+}
+precondition(conflict.activate(conflicting, lifetime: 5) == .refused)
+print("PASS: pause/admission races and conflicting activation")
