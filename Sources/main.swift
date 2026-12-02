@@ -121,6 +121,24 @@ final class Engine {
     private var cooldownUntil: TimeInterval = 0
     var onStatus: ((String) -> Void)?
 
+    init() {
+        cancellation.setExpiryHandler { [weak self] notice in
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                guard let self,
+                      self.appliedGeneration == notice.expiredGeneration,
+                      self.cancellation.permits(notice.cancelledGeneration) else { return }
+                self.timer?.cancel(); self.timer = nil
+                self.appliedGeneration = notice.cancelledGeneration
+                self.mode = .paused
+                self.reset()
+                self.dragSession.select(generation: nil)
+                self.controlProbeStopped = self.stopStageEvidenceProbe(reason: "sessionExpired")
+                self.report("Paused — recovery session expired")
+            }
+        }
+    }
+
     private func report(_ status: String) {
         reportRevision &+= 1
         guard status != lastStatus else { return }
