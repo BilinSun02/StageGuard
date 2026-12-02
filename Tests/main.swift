@@ -1090,17 +1090,23 @@ check(revealedDeadline == 18 && !revealedDrag.isPending && revealedDrag.take(now
 #if canImport(CoreGraphics)
 // macOS-only check: build real events and exercise the same adapter without
 // posting anything. This proves field readback, not WindowServer delivery.
-let nativeSource = CGEventSource(stateID: .privateState)!
-let nativeEvents = [CGEventType.leftMouseDown, .leftMouseDragged, .leftMouseUp].map {
-    CGEvent(mouseEventSource: nativeSource, mouseType: $0,
-            mouseCursorPosition: CGPoint(x: 100, y: 100), mouseButton: .left)!
+let nativeEvents: [CGEvent] = {
+    guard let source = CGEventSource(stateID: .privateState) else { return [] }
+    return [CGEventType.leftMouseDown, .leftMouseDragged, .leftMouseUp].compactMap {
+        CGEvent(mouseEventSource: source, mouseType: $0,
+                mouseCursorPosition: CGPoint(x: 100, y: 100), mouseButton: .left)
+    }
+}()
+if nativeEvents.count == 3 {
+    var nativeNumbers = DragEventNumberAllocator(startingAt: 120)
+    let nativeAssignment = nativeNumbers.assign(to: nativeEvents,
+        read: { $0.getIntegerValueField(.mouseEventNumber) },
+        write: { $0.setIntegerValueField(.mouseEventNumber, value: $1) })!
+    check(nativeAssignment.isConsistent && nativeAssignment.readBackNumbers == [120, 120, 120],
+          "real CGEvent down drag and up retain shared number without posting")
+} else {
+    print("SKIP: native CGEvent number fixture unavailable (private source or event creation)")
 }
-var nativeNumbers = DragEventNumberAllocator(startingAt: 120)
-let nativeAssignment = nativeNumbers.assign(to: nativeEvents,
-    read: { $0.getIntegerValueField(.mouseEventNumber) },
-    write: { $0.setIntegerValueField(.mouseEventNumber, value: $1) })!
-check(nativeAssignment.isConsistent && nativeAssignment.readBackNumbers == [120, 120, 120],
-      "real CGEvent down drag and up retain shared number without posting")
 #endif
 
 // Simulate the posting boundary without posting real mouse input. Separate
@@ -1183,7 +1189,11 @@ for _ in 0..<70 { partialReceipt.observe(tag: 5, sourcePID: 42) { receiptSample(
 check(partialReceipt.samples.count == 64 && partialReceipt.overflow == 8 && !partialReceipt.completeSequence,
       "receipt storage is bounded")
 #if canImport(CoreGraphics)
-for event in nativeEvents { event.setIntegerValueField(.eventSourceUserData, value: 12345) }
-check(nativeEvents.allSatisfy { $0.getIntegerValueField(.eventSourceUserData) == 12345 },
-      "native CGEvent correlation tag round trips without posting")
+if nativeEvents.count == 3 {
+    for event in nativeEvents { event.setIntegerValueField(.eventSourceUserData, value: 12345) }
+    check(nativeEvents.allSatisfy { $0.getIntegerValueField(.eventSourceUserData) == 12345 },
+          "native CGEvent correlation tag round trips without posting")
+} else {
+    print("SKIP: native CGEvent correlation fixture unavailable")
+}
 #endif
