@@ -19,3 +19,17 @@ The UTM guest may lack biometric hardware. Do not weaken the provider to ordinar
 ## Evidence and next increment
 
 SG-CONTROL-POLICY-10b at 370380165212751a5bea2e8e6a0d32f7576029ad: tester-reported exact suite exit 0, 373 PASS, two native CG fixture skips. 10c canceled due controller filesystem approval burden; later source is not compiled. New challenge policy, biometric adapter and mock outcome tests are committed, not execution-verified. The adapter is not yet in build.sh, and the engine still has empty allowed modes and no provider integration. Recovery remains fail closed. Next: audit challenge and adapter cancellation races, wire build provenance and engine-queue activation/expiry with explicit mode scope and acknowledgment, then consolidate native verification. Do not deploy or activate this candidate yet.
+
+## SG-CONTROL-POLICY-10d — integration increment, 2026-12-02
+
+- 290ac8517cea0b6cfa68cf6703655dde7a45337b: require exact prepared generation when minting a challenge; distinguish current active session from historical policy acknowledgment.
+- 6aaeed94d6812bb5e19fd78a7a400b371ff57af2: carry the expected generation into the native adapter.
+- 95393b01a9ede2771524081fa7bb647547d9f745: prepare paused engine, authenticate on main queue, commit approved session on engine queue, start polling and log post-commit acknowledgment; report session state through existing read-only status. No activation IPC command.
+- f08d0383cb5c77bc52de548651a7d4939abd5108: compile and provenance-hash the adapter, link LocalAuthentication.
+- fe3f627ca80db38ffb9aef7e1ef70fe676b3fda8: stale issuance and live/historical acknowledgment regressions.
+- 67c07dbd0abcb9480435ffdba695e3e47af4691e: invalidate generation before dismissing OS authentication; strengthen Pause and Quit observations.
+- 8baaeda12a810f60802a822f6624ac8746abc3ca and 2dba21c16d2e4e99ebef1bce3c746ea69558c46d: direct approval and legacy mutation admission are compiled only into the isolated test executable, not the app build.
+
+The preceding sections describe the earlier snapshot. The adapter is now integrated in source, not native-verified. The engine acknowledges activation only after applying the generation/mode and starting its timer; the log is historical evidence and current status must separately agree. Pause, mode change, baseline invalidation and Quit invalidate authority before cancelling the context. Selection and generation fence stale callbacks. No successful biometric approval or engine runtime transition has yet been observed. OS authentication availability, prompt behavior and callback races remain native checks; a VM without biometrics must deny recovery. A separate positive-approval mechanism for the VM remains unresolved. Apple documentation: https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthenticationwithbiometrics/
+
+Coordinator container observations: Linux, swiftc available, /tmp/sgpolicyrepo absent; git ls-remote of this repository failed with DNS resolution error (exit 128). No local suite or app compilation run. Controller scratch work remains cancelled per human instruction. The next meaningful verification is a fresh, isolated UTM source-only build and regression run, if authorized in a bounded handoff; do not replace or launch the app or change permissions. The existing paused guest instance is not this candidate. A complete native acceptance verdict requires separate authorization and evidence.
