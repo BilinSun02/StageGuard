@@ -30,6 +30,7 @@ final class RecoverySessionPolicy {
         let cancelledGeneration: UInt64
     }
     private var onExpiry: (Expiry) -> Void
+    private var challenge: (Request, TimeInterval)?
     private var approval: (Request, TimeInterval)?
     private var session: (Request, TimeInterval)?
     private var results: [UUID: (Request, UInt64)] = [:]
@@ -79,6 +80,7 @@ final class RecoverySessionPolicy {
     }
 
     private func expire(_ now: TimeInterval) {
+        if let c = challenge, now >= c.1 { challenge = nil }
         if let a = approval, now >= a.1 { approval = nil }
         if let s = session, now >= s.1 {
             session = nil
@@ -113,12 +115,41 @@ final class RecoverySessionPolicy {
 
     deinit { expiryTimer?.cancel() }
 
-    // Provider boundary, not a public IPC operation.
+    // Mint a single, mode-bound challenge before invoking the trusted OS provider.
+    // The challenge lifetime starts before authentication, not at its callback.
+    func beginApprovalChallenge(mode: String) -> Request? {
+        locked {
+            let now = clock(); expire(now)
+            guard !accountingFault, modes.contains(mode), challenge == nil,
+                  approval == nil, session == nil, inFlight == nil, results.count < 1024 else { return nil }
+            let request = Request(instance: instance, pid: pid, revision: revision,
+                                  generation: generation, mode: mode, id: UUID())
+            challenge = (request, now + 30)
+            return request
+        }
+    }
+
+    // Only a trusted in-process authentication callback may invoke this method.
+    // Never expose the authenticated boolean on IPC or derive it from a GUI click.
+    func completeApprovalChallenge(_ request: Request, authenticated: Bool) -> Bool {
+        locked {
+            let now = clock(); expire(now)
+            guard let pending = challenge, pending.0 == request else { return false }
+            challenge = nil
+            guard authenticated, !accountingFault, matches(request), approval == nil,
+                  session == nil, inFlight == nil, results[request.id] == nil else { return false }
+            approval = (request, min(pending.1, now + 5))
+            scheduleExpiry(approval!.1)
+            return true
+        }
+    }
+
+    // Isolated policy test boundary; production authentication uses the challenge path.
     func approve(_ r: Request, lifetime: TimeInterval) -> Bool {
         locked {
             let now = clock(); expire(now)
             guard !accountingFault, matches(r), session == nil, inFlight == nil, approval == nil,
-                  results[r.id] == nil, results.count < 1024,
+                  challenge == nil, results[r.id] == nil, results.count < 1024,
                   lifetime.isFinite, lifetime > 0, lifetime <= 30 else { return false }
             approval = (r, now + lifetime)
             scheduleExpiry(now + lifetime)
@@ -169,6 +200,7 @@ final class RecoverySessionPolicy {
     @discardableResult
     func cancel() -> UInt64 {
         locked {
+            challenge = nil
             approval = nil
             session = nil
             generation += 1
@@ -178,7 +210,8 @@ final class RecoverySessionPolicy {
 
     func pause() {
         locked {
-            if approval != nil || session != nil { generation += 1 }
+            if challenge != nil || approval != nil || session != nil { generation += 1 }
+            challenge = nil
             approval = nil
             session = nil
         }
@@ -222,6 +255,7 @@ final class RecoverySessionPolicy {
         locked {
             guard inFlight == token, phase != .releaseRequired || cleanupSubmitted else {
                 accountingFault = true
+                challenge = nil
                 approval = nil
                 session = nil
                 generation += 1
