@@ -97,7 +97,8 @@ final class Engine {
     private let queue = DispatchQueue(label: "local.stageguard.engine", qos: .utility)
     private let mac = MacStage()
     private let stageManagerLogProbe = StageManagerLogProbe()
-    private let cancellation = CancellationGeneration()
+    private let cancellation = RecoverySessionPolicy(pid: ProcessInfo.processInfo.processIdentifier,
+        revision: stageGuardBuildRevision, generation: 0, modes: [])
     private var appliedGeneration: UInt64 = 0
     private var dragSession = DragDiagnosticSession()
     private let statusSelection = CancellationGeneration()
