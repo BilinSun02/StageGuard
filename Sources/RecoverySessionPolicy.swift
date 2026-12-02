@@ -1,0 +1,127 @@
+import Foundation
+
+// Isolated policy prototype. Not connected to the engine or control transport.
+// Only a future trusted approval provider may call approve. This type does
+// not authenticate humans, perform native operations, or persist credentials.
+final class RecoverySessionPolicy {
+    struct Request: Equatable {
+        let instance: UUID
+        let pid: Int32
+        let revision: String
+        let generation: UInt64
+        let mode: String
+        let id: UUID
+    }
+    enum Result: Equatable {
+        case committed(UInt64), historical(UInt64), refused
+    }
+    private let lock = NSLock()
+    private let instance: UUID
+    private let pid: Int32
+    private let revision: String
+    private let modes: Set<String>
+    private let clock: () -> TimeInterval
+    private var generation: UInt64
+    private var approval: (Request, TimeInterval)?
+    private var session: (Request, TimeInterval)?
+    private var results: [UUID: (Request, UInt64)] = [:]
+    private var inFlight: UUID?
+    private var cleanupRequired = false
+
+    init(instance: UUID = UUID(), pid: Int32, revision: String,
+         generation: UInt64, modes: Set<String>,
+         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.instance = instance
+        self.pid = pid
+        self.revision = revision
+        self.generation = generation
+        self.modes = modes
+        self.clock = clock
+    }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock(); defer { lock.unlock() }
+        return body()
+    }
+
+    private func matches(_ r: Request) -> Bool {
+        r.instance == instance && r.pid == pid && r.revision == revision &&
+        r.generation == generation && modes.contains(r.mode)
+    }
+
+    private func expire(_ now: TimeInterval) {
+        if let a = approval, now >= a.1 { approval = nil }
+        if let s = session, now >= s.1 {
+            session = nil
+            approval = nil
+            generation += 1
+        }
+    }
+
+    // Provider boundary, not a public IPC operation.
+    func approve(_ r: Request, lifetime: TimeInterval) -> Bool {
+        locked {
+            let now = clock(); expire(now)
+            guard matches(r), session == nil, inFlight == nil, approval == nil,
+                  results[r.id] == nil, results.count < 1024,
+                  lifetime.isFinite, lifetime > 0, lifetime <= 30 else { return false }
+            approval = (r, now + lifetime)
+            return true
+        }
+    }
+
+    func activate(_ r: Request, lifetime: TimeInterval) -> Result {
+        locked {
+            let now = clock(); expire(now)
+            if let old = results[r.id] {
+                return old.0 == r ? .historical(old.1) : .refused
+            }
+            guard let a = approval else { return .refused }
+            approval = nil
+            guard a.0 == r, matches(r), session == nil, inFlight == nil,
+                  lifetime.isFinite, lifetime > 0, lifetime <= 300 else { return .refused }
+            generation += 1
+            session = (r, now + lifetime)
+            results[r.id] = (r, generation)
+            return .committed(generation)
+        }
+    }
+
+    func pause() {
+        locked {
+            if approval != nil || session != nil { generation += 1 }
+            approval = nil
+            session = nil
+        }
+    }
+
+    // Admission is the linearization point, not proof that the OS call began.
+    func admit(generation expected: UInt64, requiresCleanup: Bool = false) -> UUID? {
+        locked {
+            expire(clock())
+            guard session != nil, generation == expected, inFlight == nil else { return nil }
+            let token = UUID()
+            inFlight = token
+            cleanupRequired = requiresCleanup
+            return token
+        }
+    }
+
+    // Caller must perform only the mandatory release for an admitted gesture.
+    // No new operation is admitted during draining.
+    func complete(_ token: UUID, cleanupSubmitted: Bool = false) -> Bool {
+        locked {
+            guard inFlight == token, !cleanupRequired || cleanupSubmitted else { return false }
+            inFlight = nil
+            cleanupRequired = false
+            return true
+        }
+    }
+
+    func snapshot() -> (generation: UInt64, active: Bool, draining: Bool, approved: Bool) {
+        locked {
+            expire(clock())
+            return (generation, session != nil, session == nil && inFlight != nil, approval != nil)
+        }
+    }
+}
