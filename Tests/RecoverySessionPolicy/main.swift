@@ -163,7 +163,13 @@ precondition(legacy.cancel() == 82)
 precondition(!legacy.permitsGestureProgress(press, generation: 81))
 precondition(legacy.admitLegacy(generation: 82) == nil)
 precondition(!legacy.complete(press))
+precondition(legacy.snapshot().draining)
 precondition(legacy.complete(press, cleanupSubmitted: true))
+precondition(!legacy.snapshot().draining)
+let cleanedGeneration = legacy.snapshot().generation
+precondition(!legacy.permits(cleanedGeneration))
+precondition(legacy.admitLegacy(generation: cleanedGeneration) == nil)
+precondition(legacy.admit(generation: cleanedGeneration) == nil)
 precondition(!legacy.complete(press, cleanupSubmitted: true))
 print("PASS: legacy native admission and mandatory release accounting")
 let faultGeneration = legacy.cancel()
@@ -171,3 +177,16 @@ precondition(!legacy.permits(faultGeneration))
 precondition(legacy.admitLegacy(generation: faultGeneration) == nil)
 precondition(legacy.admit(generation: faultGeneration) == nil)
 print("PASS: accounting fault survives cleanup and rearm")
+
+ 
+// A valid approval request cannot rearm a faulted policy even after cleanup.
+let faulted = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
+    generation: 90, modes: ["preserve"])
+let faultToken = faulted.admitLegacy(generation: 90, requiresCleanup: true)!
+precondition(faulted.beginPress(faultToken, generation: 90))
+precondition(!faulted.complete(faultToken))
+precondition(faulted.complete(faultToken, cleanupSubmitted: true))
+let rearmRequest = request(faulted.snapshot().generation)
+precondition(!faulted.approve(rearmRequest, lifetime: 5))
+precondition(faulted.activate(rearmRequest, lifetime: 10) == .refused)
+print("PASS: faulted policy refuses valid approval after cleanup")
