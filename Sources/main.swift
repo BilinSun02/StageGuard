@@ -326,9 +326,9 @@ final class Engine {
 
     func setMode(_ requested: Mode) {
         dispatchPrecondition(condition: .onQueue(.main))
-        approvalProvider.cancel()
         let selection = statusSelection.cancel()
         let generation = cancellation.cancel()
+        approvalProvider.cancel()
         queue.async { [weak self] in
             guard let self, self.statusSelection.permits(selection) else { return }
             self.timer?.cancel(); self.timer = nil
@@ -343,9 +343,6 @@ final class Engine {
             self.mode = value; self.reset(); self.cooldownUntil = 0
             self.dragSession.select(generation: value == .dragDiagnostic ? generation : nil)
             self.lastStatus = ""
-            if value == .dragDiagnostic {
-                self.log.write("Drag diagnostic session selected session=\(generation) phase=awaitingBaseline")
-            }
             self.controlProbeStopped = self.stopStageEvidenceProbe(reason: "modeChange")
             if value == .stageEvidenceDiagnostic {
                 self.startStageEvidenceProbe(generation: generation, reason: "modeChange")
@@ -400,6 +397,9 @@ final class Engine {
             self.appliedGeneration = committed
             self.mode = requested
             self.dragSession.select(generation: requested == .dragDiagnostic ? committed : nil)
+            if requested == .dragDiagnostic {
+                self.log.write("Drag diagnostic session selected session=\(committed) phase=awaitingBaseline")
+            }
             self.startPolling()
             let state = self.cancellation.controlState()
             guard self.statusSelection.permits(selection), state.generation == committed,
@@ -477,9 +477,9 @@ final class Engine {
     // Space switches, sleep/wake and display changes invalidate the old baseline.
     func invalidate() {
         dispatchPrecondition(condition: .onQueue(.main))
-        approvalProvider.cancel()
         let selection = statusSelection.cancel()
         let generation = cancellation.cancel()
+        approvalProvider.cancel()
         queue.async {
             guard self.statusSelection.permits(selection) else { return }
             self.appliedStatusSelection = selection
@@ -498,11 +498,7 @@ final class Engine {
                 self.notifyForcedPause()
                 return
             }
-            let endedDragSession = self.mode == .dragDiagnostic && self.dragSession.isActive
             self.reset()
-            if endedDragSession {
-                self.finishDragSession("baseline invalidated")
-            }
             self.cooldownUntil = ProcessInfo.processInfo.systemUptime + 1.5
             if self.mode == .stageEvidenceDiagnostic && self.cancellation.permits(generation) {
                 self.stopStageEvidenceProbe(reason: "baselineInvalidated")
@@ -513,20 +509,28 @@ final class Engine {
 
     func stopForQuit(_ completion: @escaping () -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
+        let selection = statusSelection.cancel()
+        let generation = cancellation.cancel()
         approvalProvider.cancel()
-        _ = statusSelection.cancel()
-        _ = cancellation.cancel()
         queue.async {
+            guard self.statusSelection.permits(selection) else { return }
+            self.appliedStatusSelection = selection
+            self.appliedGeneration = generation
             self.timer?.cancel(); self.timer = nil
             self.mode = .paused
             let stopped = self.stopStageEvidenceProbe(reason: "quit")
+            self.controlProbeStopped = stopped
+            self.notifyForcedPause()
             self.reset()
             self.dragSession.select(generation: nil)
             guard stopped else {
                 self.report("Quit deferred — diagnostic child still running; retry Quit")
                 return
             }
-            DispatchQueue.main.async(execute: completion)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.statusSelection.permits(selection) else { return }
+                completion()
+            }
         }
     }
 
@@ -1645,7 +1649,9 @@ private final class TestControlClient: NSObject {
                 fields["pending"] == "false" && fields["probeStopped"] == "true" ? 0 : 2
         case .pause:
             return mode == "paused" && fields["timerActive"] == "false" &&
-                fields["pending"] == "false" && fields["probeStopped"] == "true" ? 0 : 2
+                fields["pending"] == "false" && fields["probeStopped"] == "true" &&
+                fields["operationInFlight"] == "false" && fields["approvalPending"] == "false" &&
+                fields["sessionRequest"] == "none" ? 0 : 2
         }
     }
 }
