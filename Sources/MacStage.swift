@@ -598,6 +598,7 @@ final class MacStage {
     private var lastDragInputBoundary: TimeInterval?
     // Engine queue only; the closure consults an independent generation.
     var canContinue: () -> Bool = { false }
+    var reportPolicyRefusal: (String) -> Void = { _ in }
     var admitMutation: (Bool) -> UUID? = { _ in nil }
     var admitDragEvent: (UUID) -> Bool = { _ in false }
     var beginPress: (UUID) -> Bool = { _ in false }
@@ -1518,7 +1519,9 @@ final class MacStage {
               spaces.current() == expected.space,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               canContinue() else { return nil }
-        return admittedMutation { AXUIElementPerformAction(match.element, "AXAddToStage" as CFString) }
+        let result = admittedMutation { AXUIElementPerformAction(match.element, "AXAddToStage" as CFString) }
+        if result == nil { reportPolicyRefusal("AXAddToStage") }
+        return result
     }
 
     // Re-resolve PID/window/frame mapping and compare the retained AX element.
@@ -2091,7 +2094,9 @@ final class MacStage {
         move.flags = []
         guard canContinue(), inputIsIdle(),
               inputBoundary.map({ noInputSince($0) }) ?? true else { return .cancelled }
-        guard admittedMutation({ move.post(tap: .cghidEventTap) }) != nil else { return .cancelled }
+        guard admittedMutation({ move.post(tap: .cghidEventTap) }) != nil else {
+            reportPolicyRefusal("pointerMove"); return .cancelled
+        }
         return .posted
     }
 
@@ -2226,8 +2231,8 @@ final class MacStage {
         release.type = .flagsChanged
         release.flags = []
         guard canContinue(), inputIsIdle(), noInputSince(preparationStarted) else { return .cancelled }
-        guard let token = admitMutation(true) else { return .cancelled }
-        guard beginPress(token) else { finishMutation(token, false); return .cancelled }
+        guard let token = admitMutation(true) else { reportPolicyRefusal("gestureAdmission"); return .cancelled }
+        guard beginPress(token) else { reportPolicyRefusal("gesturePress"); finishMutation(token, false); return .cancelled }
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
         release.post(tap: .cghidEventTap)
@@ -2301,8 +2306,8 @@ final class MacStage {
         var lastPoint = start
         var submittedTypes: [UInt32] = [down.type.rawValue]
         var interrupted = false
-        guard let token = admitMutation(true) else { return .cancelled }
-        guard beginPress(token) else { finishMutation(token, false); return .cancelled }
+        guard let token = admitMutation(true) else { reportPolicyRefusal("gestureAdmission"); return .cancelled }
+        guard beginPress(token) else { reportPolicyRefusal("gesturePress"); finishMutation(token, false); return .cancelled }
         trace.submit(down, now: now, timestamp: timestamp, post: post)
         // Always submit mouse-up before writing diagnostics. Submission does
         // not establish delivery or native Stage Manager grouping.
@@ -2321,7 +2326,12 @@ final class MacStage {
         }
         for event in events.dropFirst().dropLast() {
             Thread.sleep(forTimeInterval: 0.012)
-            guard canContinue(), veto.isClean, admitDragEvent(token) else {
+            guard canContinue(), veto.isClean else {
+                interrupted = true
+                return .cancelled
+            }
+            guard admitDragEvent(token) else {
+                reportPolicyRefusal("dragEvent")
                 interrupted = true
                 return .cancelled
             }
