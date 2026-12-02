@@ -409,6 +409,9 @@ final class Engine {
         mac.admitMutation = { [cancellation] gesture in
             cancellation.admitLegacy(generation: generation, requiresCleanup: gesture)
         }
+        mac.admitDragEvent = { [cancellation] token in
+            cancellation.permitsGestureProgress(token, generation: generation)
+        }
         mac.beginPress = { [cancellation] token in
             cancellation.beginPress(token, generation: generation)
         }
