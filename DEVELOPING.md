@@ -20,6 +20,8 @@ Use the current authorized test bench and disposable windows. Record macOS versi
 
 The user currently prefers UTM rather than Screen Sharing. The user has explicitly said never to turn off Screen Sharing High Performance mode, which affects dynamic resolution. The one-off restriction against standalone Shift input in the current test assignment is not a general prohibition on the product’s existing Shift fallback.
 
+For UTM input and agent relay procedures see [AGENTS.md](AGENTS.md#utm-guest). Prefer inspected direct entry and use the on-screen keyboard only for problematic keys. Use existing Safari/browser chat for relays when MCP requires repeated approvals, without bypassing any permission gate. For status-menu actions, visually confirm Home/End or arrow-key highlight and press Return once; in SG-CONTROL-POLICY-11e coordinate row clicks dismissed the menu without dispatch, whereas the keyboard-only 11f trial passed. This is an input incident, not an app failure.
+
 ## Changes and evidence
 
 Diagnose against requirements before choosing an implementation. Classify a problem as implementation defect, specification gap, changed observed macOS behavior or unknown. Amend proposed requirements when needed and distinguish product choices from OS observations. Preserve exact experiment and provenance in an evidence record; update the frontier separately. Do not promote a test observation or historical workaround into a requirement without a reason.
