@@ -84,6 +84,15 @@ prepare)
     cat >"$state/inventory.swift" <<'SWIFT'
 import AppKit
 import Foundation
+import LocalAuthentication
+if Array(CommandLine.arguments.dropFirst()) == ["biometrics"] {
+    let context = LAContext()
+    var error: NSError?
+    let available = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+    context.invalidate()
+    print("BIOMETRICS available=\(available) errorCode=\(error?.code ?? 0)")
+    exit(available ? 3 : 0)
+}
 let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "local.stageguard").filter { !$0.isTerminated }
 print(apps.count)
 if apps.count == 1, let app = apps.first, let bundle = app.bundleURL, let executable = app.executableURL {
@@ -92,7 +101,7 @@ if apps.count == 1, let app = apps.first, let bundle = app.bundleURL, let execut
     print(executable.resolvingSymlinksInPath().path)
 }
 SWIFT
-    xcrun swiftc -swift-version 5 -framework AppKit "$state/inventory.swift" -o "$state/inventory"
+    xcrun swiftc -swift-version 5 -framework AppKit -framework LocalAuthentication "$state/inventory.swift" -o "$state/inventory"
     data="$(inventory)"
     [[ "$(printf '%s\n' "$data" | sed -n '1p')" == 1 ]] || fail "original singleton missing"
     old="$(printf '%s\n' "$data" | sed -n '3p')"
@@ -136,6 +145,15 @@ launch)
     status status "$newrev" paused
     logslice
     grep -F "buildRevision=$newrev " "$state/log-slice" | grep -F "pid=$pid " | grep -F 'buildSourceSHA256=309c6c2436b824bcb8983819dba77860588fb684eda0bd013c4c0aa68e01b040' || fail "launch provenance missing"
+    touch "$state/startup-verified"
+    echo "STARTUP PASS: exact paused candidate singleton and provenance"
+    ;;
+controls)
+    [[ -f "$state/startup-verified" && ! -e "$state/menu-ready" ]] || fail "startup not verified or controls already completed"
+    trial_integrity
+    expect_one "$trial"
+    [[ "$pid" == "$(cat "$state/trial-pid")" ]] || fail "candidate PID changed"
+    status status "$newrev" paused
     set +e
     "$executable" --control preserve
     invalid=$?
@@ -150,9 +168,10 @@ launch)
     [[ "$generation" -gt "$first" ]] || fail "repeated Pause did not advance"
     status status "$newrev" paused
     printf '%s\n' "$generation" >"$state/menu-generation"
+    "$state/inventory" biometrics || fail "biometrics available or preflight failed"
     logmark
     touch "$state/menu-ready"
-    echo "LAUNCH PASS: paused singleton, provenance and CLI checks; menu test ready"
+    echo "CONTROLS PASS: CLI checks complete; menu test ready"
     ;;
 check)
     [[ -f "$state/menu-ready" && ! -e "$state/menu-checked" ]] || fail "menu test not ready or already checked"
@@ -187,5 +206,8 @@ restore)
     old_integrity
     echo "RESTORE PASS: original unchanged, singleton paused"
     ;;
-*) fail "usage: prepare, launch, check, pause, restore";;
+inspect)
+    inventory
+    ;;
+*) fail "usage: prepare, launch, controls, check, pause, restore, inspect";;
 esac
