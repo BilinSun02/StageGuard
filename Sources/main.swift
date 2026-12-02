@@ -11,7 +11,7 @@ private let stageGuardBuildRevisionSource = "unlabelled"
 private let stageGuardBuildSourceSHA256 = "unknown"
 #endif
 
-enum Mode: String {
+enum Mode: String, CaseIterable {
     case paused, observe, stageEvidenceDiagnostic, preserve, preserveWithShiftClick, preserveWithDrag, preserveWithStripEvidence, dragDiagnostic, dragInterruptionTest, dragWitnessOnly
 
     var usesGesture: Bool {
@@ -98,7 +98,9 @@ final class Engine {
     private let mac = MacStage()
     private let stageManagerLogProbe = StageManagerLogProbe()
     private let cancellation = RecoverySessionPolicy(pid: ProcessInfo.processInfo.processIdentifier,
-        revision: stageGuardBuildRevision, generation: 0, modes: [])
+        revision: stageGuardBuildRevision, generation: 0,
+        modes: Set(Mode.allCases.filter { $0.preserves }.map { $0.rawValue }))
+    private lazy var approvalProvider = RecoveryApprovalProvider(policy: cancellation)
     private var appliedGeneration: UInt64 = 0
     private var dragSession = DragDiagnosticSession()
     private let statusSelection = CancellationGeneration()
@@ -121,6 +123,7 @@ final class Engine {
     private var cooldownUntil: TimeInterval = 0
     var onStatus: ((String) -> Void)?
     var onForcedPause: (() -> Void)?
+    var onRecoveryCommitted: ((Mode) -> Void)?
 
     init() {
         cancellation.setExpiryHandler { [weak self] notice in
@@ -136,6 +139,7 @@ final class Engine {
                 self.dragSession.select(generation: nil)
                 self.controlProbeStopped = self.stopStageEvidenceProbe(reason: "sessionExpired")
                 self.report("Paused — recovery session expired")
+                self.notifyForcedPause()
             }
         }
     }
@@ -309,6 +313,10 @@ final class Engine {
         dragSession.select(generation: nil)
         controlProbeStopped = stopStageEvidenceProbe(reason: "accountingFault")
         report("Paused — native mutation accounting fault; restart required")
+        notifyForcedPause()
+    }
+
+    private func notifyForcedPause() {
         let selection = appliedStatusSelection
         DispatchQueue.main.async { [weak self] in
             guard let self, self.statusSelection.permits(selection) else { return }
@@ -317,6 +325,8 @@ final class Engine {
     }
 
     func setMode(_ requested: Mode) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        approvalProvider.cancel()
         let selection = statusSelection.cancel()
         let generation = cancellation.cancel()
         queue.async { [weak self] in
@@ -328,7 +338,7 @@ final class Engine {
                 self.pauseForAccountingFault()
                 return
             }
-            // Until a trusted approval provider is connected, no mutating mode can arm.
+            // Prepare a quiescent paused engine before requesting authentication.
             let value: Mode = requested.preserves ? .paused : requested
             self.mode = value; self.reset(); self.cooldownUntil = 0
             self.dragSession.select(generation: value == .dragDiagnostic ? generation : nil)
@@ -342,19 +352,75 @@ final class Engine {
             }
             self.log.write("mode=\(value.rawValue)")
             if value == .paused {
-                self.report(requested.preserves ? "Paused — recovery authorization unavailable" : "Paused — native behavior")
-                if requested.preserves {
+                if requested.preserves && self.controlProbeStopped {
+                    self.report("Paused — awaiting recovery authentication")
                     DispatchQueue.main.async { [weak self] in
-                        guard let self, self.statusSelection.permits(selection) else { return }
-                        self.onForcedPause?()
+                        guard let self, self.statusSelection.permits(selection),
+                              self.cancellation.permits(generation) else { return }
+                        self.approvalProvider.begin(mode: requested.rawValue, generation: generation) { [weak self] request in
+                            self?.finishRecoverySelection(requested, request: request,
+                                                          generation: generation, selection: selection)
+                        }
                     }
+                } else {
+                    self.report(requested.preserves ? "Paused — diagnostic cleanup unconfirmed" : "Paused — native behavior")
+                    self.notifyForcedPause()
                 }
                 return
             }
-            let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.schedule(deadline: .now(), repeating: .milliseconds(450), leeway: .milliseconds(100))
-            timer.setEventHandler { [weak self] in self?.tick() }
-            self.timer = timer; timer.resume()
+            self.startPolling()
+        }
+    }
+
+    private func startPolling() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(450), leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in self?.tick() }
+        self.timer = timer; timer.resume()
+    }
+
+    // The OS callback carries a one-use request, not authority to select a mode.
+    // Only this engine-queue path commits the approved session and starts polling.
+    private func finishRecoverySelection(_ requested: Mode, request: RecoverySessionPolicy.Request?,
+                                         generation: UInt64, selection: UInt64) {
+        queue.async { [weak self] in
+            guard let self, self.statusSelection.permits(selection),
+                  self.appliedStatusSelection == selection, self.appliedGeneration == generation,
+                  self.mode == .paused, self.timer == nil, self.controlProbeStopped,
+                  self.transaction == nil, self.emptyStripTransition == nil else { return }
+            guard let request, requested.preserves, request.mode == requested.rawValue,
+                  request.generation == generation,
+                  case .committed(let committed) = self.cancellation.activate(request, lifetime: 300),
+                  let ack = self.cancellation.acknowledgment(for: request.id),
+                  ack.committedGeneration == committed else {
+                self.report("Paused — recovery authorization denied, unavailable or expired")
+                self.notifyForcedPause()
+                return
+            }
+            self.appliedGeneration = committed
+            self.mode = requested
+            self.dragSession.select(generation: requested == .dragDiagnostic ? committed : nil)
+            self.startPolling()
+            let state = self.cancellation.controlState()
+            guard self.statusSelection.permits(selection), state.generation == committed,
+                  state.activeSession == ack, !state.accountingFault, !state.operationInFlight else {
+                // A newer selection, invalidation or expiry owns the transition.
+                // No tick may mutate under this cancelled generation.
+                self.timer?.cancel(); self.timer = nil
+                self.mode = .paused
+                self.reset()
+                return
+            }
+            self.log.write("Recovery activation committed request=\(request.id.uuidString) " +
+                "pid=\(request.pid) revision=\(request.revision) mode=\(requested.rawValue) " +
+                "generation=\(committed) sessionDeadlineUptime=\(ack.sessionDeadline) " +
+                "timerActive=true pending=false probeStopped=true")
+            self.report("Recovery authorized — \(requested.rawValue)")
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.statusSelection.permits(selection),
+                      self.cancellation.controlState().activeSession == ack else { return }
+                self.onRecoveryCommitted?(requested)
+            }
         }
     }
 
@@ -380,7 +446,7 @@ final class Engine {
             case .observe: ok = mode == .observe && timerActive && !pending && probeStopped &&
                     !policyState.accountingFault && !policyState.operationInFlight
             case .pause: ok = mode == .paused && !timerActive && !pending && probeStopped &&
-                    !policyState.operationInFlight
+                    !policyState.operationInFlight && !policyState.approvalPending && policyState.activeSession == nil
             }
             let fields = [
                 "request": request.id.uuidString, "command": request.command.rawValue,
@@ -390,7 +456,10 @@ final class Engine {
                 "baselineReady": String(baselineReady), "timerActive": String(timerActive),
                 "pending": String(pending), "probeStopped": String(probeStopped),
                 "accountingFault": String(policyState.accountingFault),
-                "operationInFlight": String(policyState.operationInFlight)
+                "operationInFlight": String(policyState.operationInFlight),
+                "approvalPending": String(policyState.approvalPending),
+                "sessionRequest": policyState.activeSession?.request.id.uuidString ?? "none",
+                "sessionDeadlineUptime": policyState.activeSession.map { String($0.sessionDeadline) } ?? "none"
             ]
             self.log.write("Test control snapshot request=\(request.id.uuidString) command=\(request.command.rawValue) " +
                            "result=\(fields["result"]!) mode=\(mode.rawValue) generation=\(generation) " +
@@ -407,9 +476,28 @@ final class Engine {
 
     // Space switches, sleep/wake and display changes invalidate the old baseline.
     func invalidate() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        approvalProvider.cancel()
+        let selection = statusSelection.cancel()
         let generation = cancellation.cancel()
         queue.async {
+            guard self.statusSelection.permits(selection) else { return }
+            self.appliedStatusSelection = selection
             self.appliedGeneration = generation
+            if self.cancellation.controlState().accountingFault {
+                self.pauseForAccountingFault()
+                return
+            }
+            if self.mode.preserves || self.mode == .paused {
+                self.timer?.cancel(); self.timer = nil
+                self.mode = .paused
+                self.reset()
+                self.dragSession.select(generation: nil)
+                self.controlProbeStopped = self.stopStageEvidenceProbe(reason: "baselineInvalidated")
+                self.report("Paused — recovery authorization invalidated")
+                self.notifyForcedPause()
+                return
+            }
             let endedDragSession = self.mode == .dragDiagnostic && self.dragSession.isActive
             self.reset()
             if endedDragSession {
@@ -424,6 +512,9 @@ final class Engine {
     }
 
     func stopForQuit(_ completion: @escaping () -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        approvalProvider.cancel()
+        _ = statusSelection.cancel()
         _ = cancellation.cancel()
         queue.async {
             self.timer?.cancel(); self.timer = nil
@@ -1541,7 +1632,8 @@ private final class TestControlClient: NSObject {
             return 2
         }
         let keys = ["result", "command", "mode", "pid", "revision", "generation",
-                    "baselineReady", "timerActive", "pending", "probeStopped", "accountingFault", "operationInFlight", "request"]
+                    "baselineReady", "timerActive", "pending", "probeStopped", "accountingFault", "operationInFlight",
+                    "approvalPending", "sessionRequest", "sessionDeadlineUptime", "request"]
         print("control " + keys.map { "\($0)=\(fields[$0] ?? "unknown")" }.joined(separator: " "))
         guard fields["result"] == "ok",
               fields["generation"].flatMap({ UInt64($0) }) != nil,
@@ -1604,6 +1696,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
         engine.onStatus = { [weak self] in self?.status.title = $0 }
         engine.onForcedPause = { [weak self] in self?.showMode(.paused) }
+        engine.onRecoveryCommitted = { [weak self] mode in self?.showMode(mode) }
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification,
                      NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
@@ -1638,8 +1731,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                       now: ProcessInfo.processInfo.systemUptime) else { return }
             let now = ProcessInfo.processInfo.systemUptime
             self.controlRequests = self.controlRequests.filter { $0.value > now }
-            guard self.controlRequests.count < 64, self.controlRequests[request.id] == nil else { return }
-            self.controlRequests[request.id] = request.deadline
+            // Valid Pause is never throttled by the request-cache capacity.
+            if request.command != .pause {
+                guard self.controlRequests.count < 64, self.controlRequests[request.id] == nil else { return }
+                self.controlRequests[request.id] = request.deadline
+            }
             // Never route arbitrary mode names through select().
             switch request.command {
             case .status: break
