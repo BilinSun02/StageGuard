@@ -2,7 +2,7 @@ import Foundation
 import LocalAuthentication
 
 // Candidate production adapter. All entry points and mutable state are
-// main-queue confined. This adapter is not yet wired into Engine or build.sh.
+// main-queue confined. Engine fences issuance and activation by selection.
 // No password, watch, GUI-click or IPC fallback is permitted.
 final class RecoveryApprovalProvider {
     private struct Pending {
@@ -17,7 +17,7 @@ final class RecoveryApprovalProvider {
         self.policy = policy
     }
 
-    func begin(mode: String, completion: @escaping (RecoverySessionPolicy.Request?) -> Void) {
+    func begin(mode: String, generation: UInt64, completion: @escaping (RecoverySessionPolicy.Request?) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard pending == nil else { completion(nil); return }
         let context = LAContext()
@@ -27,7 +27,7 @@ final class RecoveryApprovalProvider {
         let authentication = LAPolicy.deviceOwnerAuthenticationWithBiometrics
         var error: NSError?
         guard context.canEvaluatePolicy(authentication, error: &error),
-              let request = policy.beginApprovalChallenge(mode: mode) else {
+              let request = policy.beginApprovalChallenge(mode: mode, generation: generation) else {
             context.invalidate()
             completion(nil)
             return
