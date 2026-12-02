@@ -598,6 +598,15 @@ final class MacStage {
     private var lastDragInputBoundary: TimeInterval?
     // Engine queue only; the closure consults an independent generation.
     var canContinue: () -> Bool = { false }
+    var admitMutation: (Bool) -> UUID? = { _ in nil }
+    var beginPress: (UUID) -> Bool = { _ in false }
+    var finishMutation: (UUID, Bool) -> Void = { _, _ in }
+
+    private func admittedMutation<T>(_ operation: () -> T) -> T? {
+        guard let token = admitMutation(false) else { return nil }
+        defer { finishMutation(token, false) }
+        return operation()
+    }
     private var axObserver: DragMouseProbe?
     private var axInputSince: TimeInterval?
     private var detailedInputDiagnostics = false
@@ -1508,7 +1517,7 @@ final class MacStage {
               spaces.current() == expected.space,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               canContinue() else { return nil }
-        return AXUIElementPerformAction(match.element, "AXAddToStage" as CFString)
+        return admittedMutation { AXUIElementPerformAction(match.element, "AXAddToStage" as CFString) }
     }
 
     // Re-resolve PID/window/frame mapping and compare the retained AX element.
@@ -1802,7 +1811,7 @@ final class MacStage {
                 var point = CGPoint(x: original.frame.x, y: original.frame.y)
                 if let value = AXValueCreate(.cgPoint, &point),
                    mutationSafe(target: original, element: element) {
-                    let error = AXUIElementSetAttributeValue(element, "AXPosition" as CFString, value)
+                    let error = admittedMutation { AXUIElementSetAttributeValue(element, "AXPosition" as CFString, value) } ?? .failure
                     succeeded = error == .success
                     detail = "positionAXError=\(error.rawValue)"
                 } else {
@@ -1823,7 +1832,7 @@ final class MacStage {
                 var size = CGSize(width: original.frame.width, height: original.frame.height)
                 if let value = AXValueCreate(.cgSize, &size),
                    mutationSafe(target: original, element: element) {
-                    let error = AXUIElementSetAttributeValue(element, "AXSize" as CFString, value)
+                    let error = admittedMutation { AXUIElementSetAttributeValue(element, "AXSize" as CFString, value) } ?? .failure
                     succeeded = error == .success
                     detail += " sizeAXError=\(error.rawValue)"
                 } else {
@@ -1894,7 +1903,7 @@ final class MacStage {
                                              focusRestored: false, reason: "cancelledBeforeActivation",
                                              windowDetails: windowDetails)
             }
-            let activated = destinationApp.activate(options: [.activateIgnoringOtherApps])
+            let activated = admittedMutation { destinationApp.activate(options: [.activateIgnoringOtherApps]) } ?? false
             if restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
                ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
                let beforeRaise = read(), beforeRaise.snapshot == current.snapshot,
@@ -1910,7 +1919,7 @@ final class MacStage {
                                                  windowDetails: windowDetails)
                 }
                 focusAttempted = true
-                let raised = AXUIElementPerformAction(context.destinationElement, "AXRaise" as CFString)
+                let raised = admittedMutation { AXUIElementPerformAction(context.destinationElement, "AXRaise" as CFString) } ?? .failure
                 if let finalReading = read(), finalReading.snapshot.space == plan.space,
                    finalReading.snapshot.visible == plan.expectedVisible,
                    let finalDestination = finalReading.windows.first(where: { $0.id == plan.destination.id }),
@@ -2079,7 +2088,7 @@ final class MacStage {
         move.flags = []
         guard canContinue(), inputIsIdle(),
               inputBoundary.map({ noInputSince($0) }) ?? true else { return .cancelled }
-        move.post(tap: .cghidEventTap)
+        guard admittedMutation({ move.post(tap: .cghidEventTap) }) != nil else { return .cancelled }
         return .posted
     }
 
@@ -2214,9 +2223,12 @@ final class MacStage {
         release.type = .flagsChanged
         release.flags = []
         guard canContinue(), inputIsIdle(), noInputSince(preparationStarted) else { return .cancelled }
+        guard let token = admitMutation(true) else { return .cancelled }
+        guard beginPress(token) else { finishMutation(token, false); return .cancelled }
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
         release.post(tap: .cghidEventTap)
+        finishMutation(token, true)
         return .posted
     }
 
@@ -2286,6 +2298,8 @@ final class MacStage {
         var lastPoint = start
         var submittedTypes: [UInt32] = [down.type.rawValue]
         var interrupted = false
+        guard let token = admitMutation(true) else { return .cancelled }
+        guard beginPress(token) else { finishMutation(token, false); return .cancelled }
         trace.submit(down, now: now, timestamp: timestamp, post: post)
         // Always submit mouse-up before writing diagnostics. Submission does
         // not establish delivery or native Stage Manager grouping.
@@ -2293,6 +2307,7 @@ final class MacStage {
             // Cleanup bypasses cancellation, but never jump to an unvisited drop point.
             if interrupted { up.location = lastPoint }
             trace.submit(up, now: now, timestamp: timestamp, post: post)
+            finishMutation(token, true)
             submittedTypes.append(up.type.rawValue)
             let durationMs = (now() - startedAt) * 1000
             log(plan + " result=\(interrupted ? "cancelledAfterDown" : "submitted") durationMs=\(durationMs) mouseUpSubmitted=true " +
