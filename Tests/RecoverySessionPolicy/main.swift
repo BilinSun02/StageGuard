@@ -95,3 +95,16 @@ DispatchQueue.concurrentPerform(iterations: 2) { i in
 }
 precondition(conflict.activate(conflicting, lifetime: 5) == .refused)
 print("PASS: pause/admission races and conflicting activation")
+
+// Deterministic cancellation between admission and press.
+let ordered = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
+    generation: 50, modes: ["preserve"])
+let orderedRequest = request(50)
+precondition(ordered.approve(orderedRequest, lifetime: 5))
+precondition(ordered.activate(orderedRequest, lifetime: 5) == .committed(51))
+let admitted = ordered.admit(generation: 51, requiresCleanup: true)!
+ordered.pause()
+precondition(!ordered.beginPress(admitted, generation: 51))
+precondition(ordered.complete(admitted))
+precondition(!ordered.snapshot().draining)
+print("PASS: deterministic pause before press")
