@@ -132,6 +132,17 @@ final class RecoverySessionPolicy {
         locked { expire(clock()); return generation == expected }
     }
 
+    // Engine invalidation and mode selection use the same lock and counter.
+    @discardableResult
+    func cancel() -> UInt64 {
+        locked {
+            approval = nil
+            session = nil
+            generation += 1
+            return generation
+        }
+    }
+
     func pause() {
         locked {
             if approval != nil || session != nil { generation += 1 }
