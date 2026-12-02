@@ -1,6 +1,6 @@
 import Foundation
 
-// Isolated policy prototype. Not connected to the engine or control transport.
+// Shared cancellation and recovery-session policy. Approval provider is not wired.
 // Only a future trusted approval provider may call approve. This type does
 // not authenticate humans, perform native operations, or persist credentials.
 final class RecoverySessionPolicy {
@@ -142,6 +142,21 @@ final class RecoverySessionPolicy {
             results[r.id] = (r, generation)
             acknowledgments[r.id] = Acknowledgment(request: r, committedGeneration: generation, sessionDeadline: now + lifetime)
             return .committed(generation)
+        }
+    }
+
+    // Status observation must not depend on permission to mutate.
+    struct ControlState: Equatable {
+        let generation: UInt64
+        let accountingFault: Bool
+        let operationInFlight: Bool
+    }
+
+    func controlState() -> ControlState {
+        locked {
+            expire(clock())
+            return ControlState(generation: generation, accountingFault: accountingFault,
+                                operationInFlight: inFlight != nil)
         }
     }
 
