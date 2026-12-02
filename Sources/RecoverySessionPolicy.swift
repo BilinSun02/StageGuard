@@ -61,7 +61,8 @@ final class RecoverySessionPolicy {
         locked { onExpiry = handler }
     }
 
-    // Legacy mode admission preserves existing mode selection semantics.
+    #if RECOVERY_POLICY_TESTS
+    // Legacy mode admission exists only in the standalone regression binary.
     // This is cancellation admission, not human authorization.
     func admitLegacy(generation expected: UInt64, requiresCleanup: Bool = false) -> UUID? {
         locked {
@@ -73,6 +74,8 @@ final class RecoverySessionPolicy {
             return token
         }
     }
+
+    #endif
 
     private func matches(_ r: Request) -> Bool {
         r.instance == instance && r.pid == pid && r.revision == revision &&
@@ -145,6 +148,7 @@ final class RecoverySessionPolicy {
         }
     }
 
+    #if RECOVERY_POLICY_TESTS
     // Isolated policy test boundary; production authentication uses the challenge path.
     func approve(_ r: Request, lifetime: TimeInterval) -> Bool {
         locked {
@@ -157,6 +161,8 @@ final class RecoverySessionPolicy {
             return true
         }
     }
+
+    #endif
 
     func activate(_ r: Request, lifetime: TimeInterval) -> Result {
         locked {
