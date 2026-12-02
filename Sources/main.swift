@@ -1020,6 +1020,29 @@ final class Engine {
                           "complete=false noFurtherMutation=true reasons=\(decision.reasons) " +
                           "terminalStripDelta=\(residualProgress == .terminalUnrelatedStripDelta)")
             }
+            // Evidence only: classify exposed strip continuity after a partial
+            // native drag using existing snapshots. Never authorize a residual
+            // request from this record; the drag path remains terminal.
+            if viaDrag, partialMembership, let original = tx.dragRestoration?.plan {
+                let final = progressReading.snapshot
+                let returned = original.group.intersection(final.visible)
+                let missing = original.group.subtracting(returned)
+                let unrelatedBefore = tx.started.groups.subtracting([original.group])
+                let unrelatedAfter = final.groups.filter { $0.isDisjoint(with: original.group) }
+                let scope = ResidualAXPolicy.consistency(original: original,
+                    started: tx.started, current: final, verified: returned)
+                log.write("Drag partial evidence original=\(original.group.sorted()) " +
+                          "returned=\(returned.sorted()) missing=\(missing.sorted()) " +
+                          "repaired=\((restorationResult?.restoredWindows ?? []).sorted()) " +
+                          "repairComplete=\(restorationResult?.complete == true) " +
+                          "focusRestored=\(restorationResult?.focusRestored == true) " +
+                          "stripBefore=\(tx.started.groups.map { $0.sorted() }) " +
+                          "stripAfter=\(final.groups.map { $0.sorted() }) " +
+                          "unrelatedRemoved=\(unrelatedBefore.subtracting(unrelatedAfter).map { $0.sorted() }) " +
+                          "unrelatedAdded=\(unrelatedAfter.subtracting(unrelatedBefore).map { $0.sorted() }) " +
+                          "exposedScope=\(scope.rawValue) stageGroupContinuity=unproven " +
+                          "authorizationUse=none noFurtherMutation=true")
+            }
             if partialMembership || tx.residual != nil {
                 transaction = nil
                 baseline = progressReading.snapshot
