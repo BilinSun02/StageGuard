@@ -406,6 +406,15 @@ final class Engine {
         guard mode != .dragDiagnostic || dragSession.isActive else { return }
         let startingReportRevision = reportRevision
         mac.canContinue = { [cancellation] in cancellation.permits(generation) }
+        mac.admitMutation = { [cancellation] gesture in
+            cancellation.admitLegacy(generation: generation, requiresCleanup: gesture)
+        }
+        mac.beginPress = { [cancellation] token in
+            cancellation.beginPress(token, generation: generation)
+        }
+        mac.finishMutation = { [cancellation] token, released in
+            precondition(cancellation.complete(token, cleanupSubmitted: released))
+        }
         defer {
             if mode == .dragDiagnostic {
                 if dragSession.phase == .consumed && transaction == nil {
