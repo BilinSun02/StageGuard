@@ -1,7 +1,7 @@
 import Foundation
 
-// Shared cancellation and recovery-session policy. Approval provider is not wired.
-// Only a future trusted approval provider may call approve. This type does
+// Shared cancellation and recovery-session policy. Production provider uses challenges.
+// The isolated test approval entry point is not an IPC operation. This type does
 // not authenticate humans, perform native operations, or persist credentials.
 final class RecoverySessionPolicy {
     struct Request: Equatable {
@@ -117,10 +117,10 @@ final class RecoverySessionPolicy {
 
     // Mint a single, mode-bound challenge before invoking the trusted OS provider.
     // The challenge lifetime starts before authentication, not at its callback.
-    func beginApprovalChallenge(mode: String) -> Request? {
+    func beginApprovalChallenge(mode: String, generation expected: UInt64) -> Request? {
         locked {
             let now = clock(); expire(now)
-            guard !accountingFault, modes.contains(mode), challenge == nil,
+            guard !accountingFault, generation == expected, modes.contains(mode), challenge == nil,
                   approval == nil, session == nil, inFlight == nil, results.count < 1024 else { return nil }
             let request = Request(instance: instance, pid: pid, revision: revision,
                                   generation: generation, mode: mode, id: UUID())
@@ -138,8 +138,9 @@ final class RecoverySessionPolicy {
             challenge = nil
             guard authenticated, !accountingFault, matches(request), approval == nil,
                   session == nil, inFlight == nil, results[request.id] == nil else { return false }
-            approval = (request, min(pending.1, now + 5))
-            scheduleExpiry(approval!.1)
+            let deadline = min(pending.1, now + 5)
+            approval = (request, deadline)
+            scheduleExpiry(deadline)
             return true
         }
     }
@@ -181,13 +182,17 @@ final class RecoverySessionPolicy {
         let generation: UInt64
         let accountingFault: Bool
         let operationInFlight: Bool
+        let activeSession: Acknowledgment?
+        let approvalPending: Bool
     }
 
     func controlState() -> ControlState {
         locked {
             expire(clock())
             return ControlState(generation: generation, accountingFault: accountingFault,
-                                operationInFlight: inFlight != nil)
+                                operationInFlight: inFlight != nil,
+                                activeSession: session.flatMap { acknowledgments[$0.0.id] },
+                                approvalPending: challenge != nil || approval != nil)
         }
     }
 
