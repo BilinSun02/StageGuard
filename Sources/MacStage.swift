@@ -1904,7 +1904,8 @@ final class MacStage {
                                              focusRestored: false, reason: "cancelledBeforeActivation",
                                              windowDetails: windowDetails)
             }
-            let activated = admittedMutation { destinationApp.activate(options: [.activateIgnoringOtherApps]) } ?? false
+            let activation = admittedMutation { destinationApp.activate(options: [.activateIgnoringOtherApps]) }
+            let activationDetail = activation.map { "activated=\($0)" } ?? "activationPolicyRefused"
             if restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
                ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
                let beforeRaise = read(), beforeRaise.snapshot == current.snapshot,
@@ -1920,7 +1921,8 @@ final class MacStage {
                                                  windowDetails: windowDetails)
                 }
                 focusAttempted = true
-                let raised = admittedMutation { AXUIElementPerformAction(context.destinationElement, "AXRaise" as CFString) } ?? .failure
+                let raised = admittedMutation { AXUIElementPerformAction(context.destinationElement, "AXRaise" as CFString) }
+                let raiseDetail = raised.map { "raiseError=\($0.rawValue)" } ?? "raisePolicyRefused"
                 if let finalReading = read(), finalReading.snapshot.space == plan.space,
                    finalReading.snapshot.visible == plan.expectedVisible,
                    let finalDestination = finalReading.windows.first(where: { $0.id == plan.destination.id }),
@@ -1932,12 +1934,12 @@ final class MacStage {
                    focusedWindow.id == plan.destination.id,
                    NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(plan.destination.pid) {
                     focusRestored = true
-                    focusReason = "activated=\(activated) raiseError=\(raised.rawValue)"
+                    focusReason = "\(activationDetail) \(raiseDetail)"
                 } else {
-                    focusReason = "activated=\(activated) raiseError=\(raised.rawValue) verificationFailed"
+                    focusReason = "\(activationDetail) \(raiseDetail) verificationFailed"
                 }
             } else {
-                focusReason = "activated=\(activated) preRaiseSafetyCheckFailed"
+                focusReason = "\(activationDetail) preRaiseSafetyCheckFailed"
             }
         }
 
