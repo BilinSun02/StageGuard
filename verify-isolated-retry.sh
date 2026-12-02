@@ -11,6 +11,8 @@ oldrev=b475c2fd3546af8767bc45fe727908796b0caa0b
 log="$base/negative.log"
 expected_revision=e0284e57f1b5c69e787cd1d4a4d46af3bbfec4b1
 expected_digest=2969ed724c0ed96bde59e242b9a3f96b95fa841aebc03dd5f8cb66c6267d1c29
+expected_manifest=0cc6f5d714887134a038f8860a4cf54885363e0fca3ed718c32319193fc9f419
+root=/tmp/sg10d/StageGuard-095a5bb7bd6fe6cb649544e502012de613ee79de
 fail() { echo "ISOLATED BLOCKED: $*"; exit 2; }
 field() { printf '%s\n' "$1" | grep -Eq "(^| )$2( |$)" || fail "missing field $2"; }
 digest() { shasum -a 256 "$1" | awk '{print $1}'; }
@@ -52,8 +54,29 @@ status() {
     generation="$(printf '%s\n' "$result" | tr ' ' '\n' | sed -n 's/^generation=//p')"
     [[ "$generation" =~ ^[0-9]+$ ]] || fail "generation unavailable"
 }
+reconcile() {
+    [[ "$expected_revision" =~ ^[0-9a-f]{40}$ && "$expected_digest" =~ ^[0-9a-f]{64}$ && "$expected_manifest" =~ ^[0-9a-f]{64}$ ]] || fail "invalid pinned digest format"
+    [[ -f "$base/prepared" && -f "$base/launch-started" && ! -e "$base/startup" ]] || fail "unexpected prior phase state"
+    [[ "$(cat "$base/revision")" == "$expected_revision" && "$(cat "$base/probe-digest")" == "$expected_digest" ]] || fail "prior provenance mismatch"
+    [[ "$(digest "$exe")" == "$expected_digest" ]] || fail "probe executable digest mismatch"
+    [[ "$(shasum -a 1 "$base/source-manifest" | awk '{print $1}')" == "$expected_revision" && "$(digest "$base/source-manifest")" == "$expected_manifest" ]] || fail "manifest digest mismatch"
+    (cd -P "$root" && shasum -a 256 -c "$base/source-manifest") || fail "source manifest contents mismatch"
+    grep -Fx "let stageGuardBuildRevision = \"$expected_revision\"" "$base/BuildProvenance.swift" || fail "generated revision mismatch"
+    grep -Fx 'let stageGuardBuildRevisionSource = "instrumentedNegativeProbe"' "$base/BuildProvenance.swift" || fail "generated revision source mismatch"
+    grep -Fx "let stageGuardBuildSourceSHA256 = \"$expected_manifest\"" "$base/BuildProvenance.swift" || fail "generated source hash mismatch"
+    grep -F 'pid=20143 ' "$log" | grep -F "buildRevision=$expected_revision " | grep -F "buildSourceSHA256=$expected_manifest " | grep -F 'revisionSource=instrumentedNegativeProbe ' || fail "prior launch provenance missing"
+    codesign --verify --strict --verbose=2 "$app" || fail "probe signature invalid"
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == local.stageguard.negativeprobe ]] || fail "wrong bundle identifier"
+    echo "RECONCILE PASS: pinned binary, source manifest, signature and prior launch evidence"
+}
 case "$1" in
+reconcile)
+    reconcile
+    [[ "$("$base/inventory" probe)" == 0 ]] || fail "probe unexpectedly running"
+    echo "RECONCILE EXIT=0"
+    ;;
 prepare)
+    reconcile
     [[ -f "$base/prepared" && -f "$base/launch-started" && ! -e "$base/startup" ]] || fail "unexpected prior phase state"
     [[ "$expected_revision" =~ ^[0-9a-f]{40}$ && "$expected_digest" =~ ^[0-9a-f]{64}$ ]] || fail "invalid pinned digest format"
     printf 'EXPECTED REVISION=%s SHA256=%s\n' "$expected_revision" "$expected_digest"
@@ -111,7 +134,7 @@ launch)
     offset="$(cat "$work/start-offset")"
     [[ "$(stat -f '%z' "$log")" -ge "$offset" ]] || fail "startup log truncated"
     tail -c "+$((offset+1))" "$log" >"$work/start-log"
-    grep -F "pid=$pid " "$work/start-log" | grep -F "buildRevision=$expected_revision " | grep -F "revisionSource=instrumentedNegativeProbe" || fail "fresh probe provenance missing"
+    grep -F "pid=$pid " "$work/start-log" | grep -F "buildRevision=$expected_revision " | grep -F "buildSourceSHA256=$expected_manifest " | grep -F "revisionSource=instrumentedNegativeProbe" || fail "fresh probe provenance missing"
     original
     touch "$work/startup"
     echo "STARTUP PASS: distinct paused probe; original unchanged"
@@ -167,8 +190,11 @@ finish)
     echo "FINISH PASS: probe gone; original singleton unchanged"
     ;;
 inspect)
-    "$work/inventory" original
-    "$work/inventory" probe
+    helper="$work/inventory"
+    if [[ ! -x "$helper" ]]; then helper="$base/inventory"; fi
+    [[ -x "$helper" ]] || fail "no inventory helper available"
+    "$helper" original
+    "$helper" probe
     ;;
-*) fail "usage: prepare, launch, controls, check, pause, finish, inspect";;
+*) fail "usage: reconcile, prepare, launch, controls, check, pause, finish, inspect";;
 esac
