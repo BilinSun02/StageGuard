@@ -108,3 +108,46 @@ precondition(!ordered.beginPress(admitted, generation: 51))
 precondition(ordered.complete(admitted))
 precondition(!ordered.snapshot().draining)
 print("PASS: deterministic pause before press")
+
+// Query expiry with a fake clock; callback delivery may lag a new session.
+let delivered = DispatchSemaphore(value: 0)
+let releaseNotice = DispatchSemaphore(value: 0)
+let entered = DispatchSemaphore(value: 0)
+var fake: TimeInterval = 100
+let query = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
+    generation: 60, modes: ["preserve"], clock: { fake }, onExpiry: { notice in
+        precondition(notice.expiredGeneration == 61 && notice.cancelledGeneration == 62)
+        entered.signal()
+        releaseNotice.wait()
+        delivered.signal()
+    })
+let qr = request(60)
+precondition(query.approve(qr, lifetime: 30))
+precondition(query.activate(qr, lifetime: 300) == .committed(61))
+fake = 400
+precondition(!query.permits(61))
+precondition(entered.wait(timeout: .now() + 5) == .success)
+let newer = request(62)
+precondition(query.approve(newer, lifetime: 30))
+precondition(query.activate(newer, lifetime: 300) == .committed(63))
+releaseNotice.signal()
+precondition(delivered.wait(timeout: .now() + 5) == .success)
+precondition(query.permits(63))
+precondition(query.cancel() == 64)
+precondition(!query.permits(63) && !query.snapshot().active)
+for validFirst in [true, false] {
+    let g = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
+        generation: 70, modes: ["preserve", "other"])
+    let good = request(70)
+    let bad = RecoverySessionPolicy.Request(instance: instance, pid: 42,
+        revision: "test", generation: 70, mode: "other", id: good.id)
+    precondition(g.approve(good, lifetime: 5))
+    if validFirst {
+        precondition(g.activate(good, lifetime: 5) == .committed(71))
+        precondition(g.activate(bad, lifetime: 5) == .refused)
+    } else {
+        precondition(g.activate(bad, lifetime: 5) == .refused)
+        precondition(g.activate(good, lifetime: 5) == .refused)
+    }
+}
+print("PASS: query expiry, delayed notice, shared cancellation and ordered conflicts")
