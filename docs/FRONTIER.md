@@ -6,7 +6,20 @@ The experimental recovery candidates below are on `fix/no-shift-recovery`. This 
 
 See the [provisional agent arrangement](PROVISIONAL-AGENT-ARRANGEMENT.md) for the proposed assignments for this round.
 
-## Current problem
+## Current checkpoint — 2026-12-02, dev/recovery-session-policy
+
+The newer evidence below supersedes the November 30 statement that no native modifier-free success has been established. See [detailed trial history](SG-CONTROL-APPROVAL-PROVIDER.md).
+
+- UTM macOS 26.6.2 arm64, isolated autonomous testbench revision e2366053c93069cd468a33a59cb2936e0100098a, PID9273 paused generation20 on tester report. Test-only approval is not production biometric acceptance.
+- 15e: independently visible guest keyboard input reached the observer inside the eight-second witness interval and vetoed before posting recovery input. Pointer-veto trial remains inconclusive.
+- 15f: modifier-free one-shot drag transferred Terminal136 to Activity Monitor64, with complete expected membership, exact Terminal geometry and destination focus. Occlusion not fully evaluated.
+- 15g: recovery-created source pair64/136, destination Settings31. Correct pair selected, 14 submitted events, one submitted up; only136 joined and was repaired,64 stayed in strip. Unrelated exposed groups175/124/125 unchanged at intermediate checkpoint. Normal terminal path requires equal post-restoration snapshot, but independent hidden group continuity remains unproven.
+- 15h: both successful and partial trials observed an extra tagged mouse-up, not an exact adjacent duplicate. Not sufficient to explain partial transfer. No gesture/release changes warranted on this evidence.
+- 15j: exact source c8f6764e3799ef37eb2034ad058adc44e734b2cd, all ten pinned blobs verified, 380 PASS/0 FAIL/0 SKIP and native ad-hoc scratch build/signature verified. Adds observational partial-drag exposed-scope logging, not residual recovery. New build not installed/launched. Final reported testbench revision has transcription discrepancy; exact helper checks before/after and next status reconciliation should settle it.
+
+Next development gate: establish a separately verifiable continuous observer/authorization boundary across a drag and subsequent restoration before considering any residual mutation. Existing AX-only continuation is not transferable by assumption. Preserve one-shot diagnostic and terminal partial behavior. Do not redeploy merely to gather already available historical evidence. Independent fixture setup, native final scope diagnostics, pointer-veto receipt and production authorization remain outstanding.
+
+## Historical problem statement
 
 The initial recovery approach used an accessibility action to move windows into the destination stage. An experimental Shift-click fallback was also used when the action did not group windows. When a recovered window covers the Stage Manager strip, a later thumbnail can be inaccessible. A bounded strip-reveal and retry was explored. The user requested a modifier-free alternative after modifier delivery and release were difficult to test, and for users who dislike Shift. A no-Shift drag is experimental; no end-to-end native success is established by the evidence summarized here.
 
