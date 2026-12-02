@@ -350,6 +350,25 @@ check(!ResidualAXPolicy.consistent(original: residualPlan, started: residualStar
       current: residualPartial, verified: [161,452]), "cumulative verification cannot mask missing membership")
 
 
+    
+// Model the 15g observed membership; unrelated strip sets are hypothetical,
+// not a reconstruction of the missing native final strip record.
+let drag15gTerminal = WindowGeometry(id: 136, pid: 400, frame: WindowFrame(CGRect(x: 204, y: 108, width: 580, height: 385)))
+let drag15gMonitor = WindowGeometry(id: 64, pid: 401, frame: WindowFrame(CGRect(x: 161, y: 83, width: 863, height: 640)))
+let drag15gSettings = WindowGeometry(id: 31, pid: 398, frame: WindowFrame(CGRect(x: 161, y: 95, width: 723, height: 625)))
+let drag15gPlan = DragRestorationPlan(space: 1, group: [64,136], expectedVisible: [31,64,136],
+    originalWindows: [64: drag15gMonitor, 136: drag15gTerminal], destination: drag15gSettings)
+let drag15gStarted = s([31], [[64,136],[175],[124],[125]])
+check(ResidualAXPolicy.consistency(original: drag15gPlan, started: drag15gStarted,
+      current: s([31,136], [[64],[175],[124],[125]]), verified: [136]) == .exact,
+      "15g modeled partial drag has exact exposed scope when unrelated groups persist")
+check(ResidualAXPolicy.consistency(original: drag15gPlan, started: drag15gStarted,
+      current: s([31,136], [[64],[175],[124]]), verified: [136]) == .unrelatedStripChanged,
+      "15g modeled partial drag has changed exposed scope when unrelated group disappears")
+check(ResidualAXPolicy.consistency(original: drag15gPlan, started: drag15gStarted,
+      current: s([31,136], [[64,175],[124],[125]]), verified: [136]) == .mixedResidual,
+      "15g modeled partial drag cannot isolate a mixed residual")
+
 let settingsDestination = WindowGeometry(id: 139, pid: 1451,
     frame: WindowFrame(CGRect(x: 150, y: 60, width: 723, height: 625)))
 let settingsPlan = DragRestorationPlan(space: 1, group: [161,452], expectedVisible: [139,161,452],
