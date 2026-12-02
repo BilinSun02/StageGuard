@@ -24,17 +24,23 @@ final class RecoverySessionPolicy {
     private var generation: UInt64
     private let expiryQueue = DispatchQueue(label: "local.stageguard.policy.expiry")
     private var expiryTimer: DispatchSourceTimer?
-    private let onExpiry: () -> Void
+    struct Expiry: Equatable {
+        let request: Request
+        let expiredGeneration: UInt64
+        let cancelledGeneration: UInt64
+    }
+    private let onExpiry: (Expiry) -> Void
     private var approval: (Request, TimeInterval)?
     private var session: (Request, TimeInterval)?
     private var results: [UUID: (Request, UInt64)] = [:]
     private var inFlight: UUID?
-    private var cleanupRequired = false
+    private enum OperationPhase { case ordinary, pressAdmitted, releaseRequired }
+    private var phase: OperationPhase = .ordinary
 
     init(instance: UUID = UUID(), pid: Int32, revision: String,
          generation: UInt64, modes: Set<String>,
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-         onExpiry: @escaping () -> Void = {}) {
+         onExpiry: @escaping (Expiry) -> Void = { _ in }) {
         self.instance = instance
         self.pid = pid
         self.revision = revision
@@ -59,7 +65,11 @@ final class RecoverySessionPolicy {
         if let s = session, now >= s.1 {
             session = nil
             approval = nil
+            let expired = generation
             generation += 1
+            let notice = Expiry(request: s.0, expiredGeneration: expired, cancelledGeneration: generation)
+            let callback = onExpiry
+            expiryQueue.async { callback(notice) }
         }
     }
 
@@ -69,8 +79,7 @@ final class RecoverySessionPolicy {
         timer.schedule(deadline: .now() + max(0, deadline - clock()))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            let expired = self.locked {
-                let wasActive = self.session != nil
+            self.locked {
                 self.expire(self.clock())
                 if let next = self.session?.1 ?? self.approval?.1 {
                     self.scheduleExpiry(next)
@@ -78,9 +87,7 @@ final class RecoverySessionPolicy {
                     self.expiryTimer?.cancel()
                     self.expiryTimer = nil
                 }
-                return wasActive && self.session == nil
             }
-            if expired { self.onExpiry() }
         }
         expiryTimer = timer
         timer.resume()
@@ -140,8 +147,28 @@ final class RecoverySessionPolicy {
             guard session != nil, generation == expected, inFlight == nil else { return nil }
             let token = UUID()
             inFlight = token
-            cleanupRequired = requiresCleanup
+            phase = requiresCleanup ? .pressAdmitted : .ordinary
             return token
+        }
+    }
+
+    // Called immediately before the admitted press is submitted. Once this
+    // succeeds the caller owes a release even if cancellation races posting.
+    func beginPress(_ token: UUID, generation expected: UInt64) -> Bool {
+        locked {
+            expire(clock())
+            guard inFlight == token, phase == .pressAdmitted,
+                  session != nil, generation == expected else { return false }
+            phase = .releaseRequired
+            return true
+        }
+    }
+
+    func permitsGestureProgress(_ token: UUID, generation expected: UInt64) -> Bool {
+        locked {
+            expire(clock())
+            return inFlight == token && phase == .releaseRequired &&
+                session != nil && generation == expected
         }
     }
 
@@ -149,9 +176,9 @@ final class RecoverySessionPolicy {
     // No new operation is admitted during draining.
     func complete(_ token: UUID, cleanupSubmitted: Bool = false) -> Bool {
         locked {
-            guard inFlight == token, !cleanupRequired || cleanupSubmitted else { return false }
+            guard inFlight == token, phase != .releaseRequired || cleanupSubmitted else { return false }
             inFlight = nil
-            cleanupRequired = false
+            phase = .ordinary
             return true
         }
     }
