@@ -33,6 +33,7 @@ final class RecoverySessionPolicy {
     private var approval: (Request, TimeInterval)?
     private var session: (Request, TimeInterval)?
     private var results: [UUID: (Request, UInt64)] = [:]
+    private var accountingFault = false
     private var inFlight: UUID?
     private enum OperationPhase { case ordinary, pressAdmitted, releaseRequired }
     private var phase: OperationPhase = .ordinary
@@ -64,7 +65,7 @@ final class RecoverySessionPolicy {
     func admitLegacy(generation expected: UInt64, requiresCleanup: Bool = false) -> UUID? {
         locked {
             expire(clock())
-            guard generation == expected, session == nil, inFlight == nil else { return nil }
+            guard !accountingFault, generation == expected, session == nil, inFlight == nil else { return nil }
             let token = UUID()
             inFlight = token
             phase = requiresCleanup ? .pressAdmitted : .ordinary
@@ -116,7 +117,7 @@ final class RecoverySessionPolicy {
     func approve(_ r: Request, lifetime: TimeInterval) -> Bool {
         locked {
             let now = clock(); expire(now)
-            guard matches(r), session == nil, inFlight == nil, approval == nil,
+            guard !accountingFault, matches(r), session == nil, inFlight == nil, approval == nil,
                   results[r.id] == nil, results.count < 1024,
                   lifetime.isFinite, lifetime > 0, lifetime <= 30 else { return false }
             approval = (r, now + lifetime)
@@ -133,7 +134,7 @@ final class RecoverySessionPolicy {
             }
             guard let a = approval else { return .refused }
             approval = nil
-            guard a.0 == r, matches(r), session == nil, inFlight == nil,
+            guard !accountingFault, a.0 == r, matches(r), session == nil, inFlight == nil,
                   lifetime.isFinite, lifetime > 0, lifetime <= 300 else { return .refused }
             generation += 1
             session = (r, now + lifetime)
@@ -146,7 +147,7 @@ final class RecoverySessionPolicy {
 
     // Engine integration must use this gate as its sole generation owner.
     func permits(_ expected: UInt64) -> Bool {
-        locked { expire(clock()); return generation == expected }
+        locked { expire(clock()); return !accountingFault && generation == expected }
     }
 
     // Engine invalidation and mode selection use the same lock and counter.
@@ -172,7 +173,7 @@ final class RecoverySessionPolicy {
     func admit(generation expected: UInt64, requiresCleanup: Bool = false) -> UUID? {
         locked {
             expire(clock())
-            guard session != nil, generation == expected, inFlight == nil else { return nil }
+            guard !accountingFault, session != nil, generation == expected, inFlight == nil else { return nil }
             let token = UUID()
             inFlight = token
             phase = requiresCleanup ? .pressAdmitted : .ordinary
@@ -185,7 +186,7 @@ final class RecoverySessionPolicy {
     func beginPress(_ token: UUID, generation expected: UInt64) -> Bool {
         locked {
             expire(clock())
-            guard inFlight == token, phase == .pressAdmitted,
+            guard !accountingFault, inFlight == token, phase == .pressAdmitted,
                   generation == expected else { return false }
             phase = .releaseRequired
             return true
@@ -195,7 +196,7 @@ final class RecoverySessionPolicy {
     func permitsGestureProgress(_ token: UUID, generation expected: UInt64) -> Bool {
         locked {
             expire(clock())
-            return inFlight == token && phase == .releaseRequired &&
+            return !accountingFault && inFlight == token && phase == .releaseRequired &&
                 generation == expected
         }
     }
@@ -204,7 +205,13 @@ final class RecoverySessionPolicy {
     // No new operation is admitted during draining.
     func complete(_ token: UUID, cleanupSubmitted: Bool = false) -> Bool {
         locked {
-            guard inFlight == token, phase != .releaseRequired || cleanupSubmitted else { return false }
+            guard inFlight == token, phase != .releaseRequired || cleanupSubmitted else {
+                accountingFault = true
+                approval = nil
+                session = nil
+                generation += 1
+                return false
+            }
             inFlight = nil
             phase = .ordinary
             return true
