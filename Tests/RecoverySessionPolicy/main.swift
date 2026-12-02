@@ -36,3 +36,26 @@ precondition(!policy.snapshot().active)
 precondition(!policy.approve(request(17, instance: UUID()), lifetime: 5))
 precondition(!policy.approve(request(17, mode: "unknown"), lifetime: 5))
 print("PASS: recovery session policy sequential regression")
+
+let expiry = DispatchSemaphore(value: 0)
+let concurrent = RecoverySessionPolicy(instance: instance, pid: 42, revision: "test",
+    generation: 20, modes: ["preserve"], onExpiry: { expiry.signal() })
+let candidate = request(20)
+precondition(concurrent.approve(candidate, lifetime: 5))
+let resultLock = NSLock()
+var commits = 0
+var historical = 0
+DispatchQueue.concurrentPerform(iterations: 32) { _ in
+    let result = concurrent.activate(candidate, lifetime: 1)
+    resultLock.lock()
+    if result == .committed(21) { commits += 1 }
+    if result == .historical(21) { historical += 1 }
+    resultLock.unlock()
+}
+precondition(commits == 1 && historical == 31)
+let ack = concurrent.acknowledgment(for: candidate.id)!
+precondition(ack.request == candidate && ack.committedGeneration == 21)
+precondition(expiry.wait(timeout: .now() + 5) == .success)
+precondition(!concurrent.permits(21))
+precondition(concurrent.acknowledgment(for: candidate.id) == ack)
+print("PASS: concurrent duplicate activation and autonomous expiry")
