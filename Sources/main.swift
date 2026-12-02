@@ -415,8 +415,12 @@ final class Engine {
         mac.beginPress = { [cancellation] token in
             cancellation.beginPress(token, generation: generation)
         }
-        mac.finishMutation = { [cancellation] token, released in
-            precondition(cancellation.complete(token, cleanupSubmitted: released))
+        mac.finishMutation = { [weak self, cancellation] token, released in
+            if !cancellation.complete(token, cleanupSubmitted: released) {
+                _ = cancellation.cancel()
+                // Do not clear the in-flight token: cleanup may still be owed.
+                self?.log.write("Native mutation token accounting failed; generation invalidated")
+            }
         }
         defer {
             if mode == .dragDiagnostic {
