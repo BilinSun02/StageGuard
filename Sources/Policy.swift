@@ -805,6 +805,16 @@ struct EmptyStripTransitionHold {
     private var gate: ForegroundGate
     private var stabilizer = Stabilizer()
 
+    // Evidence only: never consulted by an authorization decision.
+    // Expiry is checked before evaluating the current reading; retain the
+    // last in-budget evaluation rather than treating a late sample as eligible.
+    private(set) var lastEvaluatedAt: TimeInterval?
+    private(set) var lastEvaluation = "notSampled"
+    private(set) var lastAccounted: Set<WindowID> = []
+    private(set) var lastMissing: Set<WindowID> = []
+    var pinnedPID: Int32? { gate.pinnedPID }
+    var stableSamples: Int { stabilizer.consecutiveSamples }
+
     static func needed(previous: Snapshot, current: Snapshot) -> Bool {
         previous.space == current.space && current.groups.isEmpty &&
             !previous.visible.subtracting(current.visible).isEmpty &&
@@ -843,16 +853,26 @@ struct EmptyStripTransitionHold {
                           identitiesMatch: Bool, readingPID: Int32?, livePID: Int32?) -> Decision {
         guard safe else { return .refused("inputOrCancellation") }
         guard now.isFinite, deadline.isFinite, now < deadline else { return .refused("deadline") }
+        lastEvaluatedAt = now
+        lastEvaluation = "evaluating"
+        lastAccounted = []
+        lastMissing = previous.visible.subtracting(current.visible)
         // Freeze newly visible destination IDs. Only old source IDs still
         // visible in the first sample may disappear, never return. Any
         // destination loss, new arrival, Space or owner change still refuses.
         guard current.space == anchor.space, !destinationIDs.isEmpty,
               destinationIDs.isSubset(of: current.visible),
               current.visible.isSubset(of: lastVisible),
-              identitiesMatch else { return .refused("destinationChanged") }
+              identitiesMatch else {
+            lastEvaluation = "destinationChanged"
+            return .refused("destinationChanged")
+        }
         gate.observe(readingPID)
         gate.observe(livePID)
-        guard gate.state != .cancelled else { return .refused("foregroundChanged") }
+        guard gate.state != .cancelled else {
+            lastEvaluation = "foregroundChanged"
+            return .refused("foregroundChanged")
+        }
         let lost = previous.visible.subtracting(current.visible)
         if current.visible != lastVisible {
             stabilizer.reset()
@@ -862,23 +882,40 @@ struct EmptyStripTransitionHold {
         var seen = Set<WindowID>()
         for group in current.groups {
             guard !group.isEmpty, group.isDisjoint(with: current.visible),
-                  seen.isDisjoint(with: group) else { return .refused("ambiguousStrip") }
+                  seen.isDisjoint(with: group) else {
+                lastEvaluation = "ambiguousStrip"
+                return .refused("ambiguousStrip")
+            }
             seen.formUnion(group)
             if !group.isDisjoint(with: lost) {
-                guard group.isSubset(of: lost) else { return .refused("mixedSourceGroup") }
+                guard group.isSubset(of: lost) else {
+                    lastEvaluation = "mixedSourceGroup"
+                    return .refused("mixedSourceGroup")
+                }
                 accounted.formUnion(group)
             }
         }
+        lastAccounted = accounted
+        lastMissing = lost.subtracting(accounted)
         // For a mixed initial anchor, do not authorize while any original
         // source is still visible: its eventual role is not established.
         // Require full source displacement and two coherent snapshots.
         guard current.visible == destinationIDs,
               accounted == lost, let first = MergePolicy.candidates(previous: previous, current: current).first,
               let pid = gate.pinnedPID, readingPID == pid, livePID == pid else {
+            // Preserve the existing short-circuit eligibility test above.
+            // Record its first unmet prerequisite without advancing the gate.
+            if current.visible != destinationIDs { lastEvaluation = "sourceStillVisible" }
+            else if accounted != lost { lastEvaluation = "sourceNotAccounted" }
+            else if MergePolicy.candidates(previous: previous, current: current).isEmpty {
+                lastEvaluation = "noCandidate"
+            } else { lastEvaluation = "foregroundNotPinnedAndMatching" }
             stabilizer.reset()
             return .waiting
         }
-        return stabilizer.ingest(current) ? .ready(first) : .waiting
+        let ready = stabilizer.ingest(current)
+        lastEvaluation = ready ? "coherent" : "awaitingSecondCoherentSample"
+        return ready ? .ready(first) : .waiting
     }
 }
 
@@ -1248,6 +1285,7 @@ struct MergeOutcome {
 struct Stabilizer {
     private var last: Snapshot?
     private var count = 0
+    var consecutiveSamples: Int { count }
     mutating func reset() { last = nil; count = 0 }
     mutating func ingest(_ value: Snapshot) -> Bool {
         if last == value { count += 1 } else { last = value; count = 1 }
