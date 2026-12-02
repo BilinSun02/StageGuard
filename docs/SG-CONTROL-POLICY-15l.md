@@ -1,0 +1,15 @@
+# SG-CONTROL-POLICY-15l — continuous drag observation model
+
+Base: c8f6764e3799ef37eb2034ad058adc44e734b2cd. Isolated experimental branch; no change to the running or installed app. 15j passed 380 native tests; 15kR verified the original paused testbench PID 9273 generation 20 revision e2366053c93069cd468a33a59cb2936e0100098a.
+
+## Evidence boundary
+
+The native pending observer is retired before the tagged drag observer starts; the latter is stopped after receipt drain before geometry/focus verification. Event-age safeguards are not uninterrupted tap coverage. 15f succeeded and 15g was partial despite both showing duplicate observed mouse-up. Do not infer causation, duplicate posting or native delivery from those receipts.
+
+The new pure model has pending, submitting, draining, verifying, restoring, closing and terminal phases. Each event must carry the same observation identity, generation, enabled state and complete effective input mask; a reported gap, external input, disable, overflow, cancellation, bad clock or expired deadline permanently rejects the evidence. Receipt type, tag and source PID must match the single submitted down/12 drags/up sequence and cannot precede its corresponding submission. Delayed receipts are allowed only before the configured drain cutoff. Closing the drain requires elapsed drain duration and the exact sequence; the absolute deadline remains exclusive. Extra mouse-up is rejected for this model, without changing the existing restoration predicate. Membership and restoration require separate affirmative checkpoints; evidenceComplete requires actual cleanup confirmation after the closing checkpoint. Cleanup must remain possible after rejection/expiry. A failed cleanup confirmation is sticky; successful later retirement does not rehabilitate evidence.
+
+## Limits and next gate
+
+The model is not linked into the app build and cannot authorize mutation, residual recovery or another submission. It is not a native adapter, and checkpoint samples cannot prove continuity between them. Future adapter must serialize callback and queue observations with a real lifetime/registration identity, report all gaps and invalidation, distinguish tagged receipt counts from OS delivery, ensure no unobserved retirement interval, and demonstrate cancellation/cleanup of resources and held-button release independently. A type/tag/PID sequence is not a unique per-event native identity; identical drag callbacks can be indistinguishable. Membership/restoration booleans are modeled inputs, not native proof or hidden stage continuity. Timing values in tests are synthetic, not tuned runtime thresholds. No changes to native gesture or release handling, existing recovery policy, permission handling or deployment. The observed duplicate up in 15f/15g would fail the stricter model; this is evidence rejection only, not an instruction to change the gesture.
+
+Linux Swift 6.2.1: 46 new checks passed for the exact source and test blobs. Existing full suite and native scratch build are a separate guest gate, not claimed locally. No recovery activation or new native trial.
