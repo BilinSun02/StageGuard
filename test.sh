@@ -5,5 +5,5 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 swiftc Sources/Policy.swift Tests/main.swift -o "$TMP/policy-tests"
 "$TMP/policy-tests"
-swiftc Sources/RecoverySessionPolicy.swift Tests/RecoverySessionPolicy/main.swift -o "$TMP/recovery-session-tests"
+swiftc -D RECOVERY_POLICY_TESTS Sources/RecoverySessionPolicy.swift Tests/RecoverySessionPolicy/main.swift -o "$TMP/recovery-session-tests"
 "$TMP/recovery-session-tests"
