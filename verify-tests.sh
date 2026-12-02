@@ -3,12 +3,17 @@
 # summary suitable for the UTM Computer Use terminal. No app launch.
 set -u
 set -o pipefail
-if [[ "$#" -ne 0 ]]; then echo "Usage: bash /path/to/verify-tests.sh (from pinned source root)"; exit 64; fi
+if [[ "$#" -ne 0 ]]; then echo "Usage: bash /path/to/verify-tests.sh"; exit 64; fi
 # Deliberately pinned to SG-CONTROL-POLICY-10e, not the moving branch.
-expected_root=StageGuard-095a5bb7bd6fe6cb649544e502012de613ee79de
-if [[ "$(basename "$PWD")" != "$expected_root" ]]; then
-    echo "VERIFY BLOCKED: wrong archive root"; exit 2
+# Resolve the exact known scratch directory instead of trusting inherited
+# PWD or a case-sensitive basename comparison. The ten hashes below are
+# the authority for source identity, not directory spelling.
+expected_dir=/tmp/sg10d/StageGuard-095a5bb7bd6fe6cb649544e502012de613ee79de
+printf 'VERIFY START: cwd=%q expected=%q\n' "$(pwd -P)" "$expected_dir"
+if ! cd -P -- "$expected_dir"; then
+    echo "VERIFY BLOCKED: cannot enter pinned source directory"; exit 2
 fi
+printf 'VERIFY ROOT: %q\n' "$(pwd -P)"
 while read -r expected path; do
     actual="$(git hash-object "$path")" || exit 2
     if [[ "$actual" != "$expected" ]]; then
