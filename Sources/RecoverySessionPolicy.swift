@@ -61,13 +61,13 @@ final class RecoverySessionPolicy {
 
     // Legacy mode admission preserves existing mode selection semantics.
     // This is cancellation admission, not human authorization.
-    func admitLegacy(generation expected: UInt64) -> UUID? {
+    func admitLegacy(generation expected: UInt64, requiresCleanup: Bool = false) -> UUID? {
         locked {
             expire(clock())
             guard generation == expected, session == nil, inFlight == nil else { return nil }
             let token = UUID()
             inFlight = token
-            phase = .ordinary
+            phase = requiresCleanup ? .pressAdmitted : .ordinary
             return token
         }
     }
@@ -186,7 +186,7 @@ final class RecoverySessionPolicy {
         locked {
             expire(clock())
             guard inFlight == token, phase == .pressAdmitted,
-                  session != nil, generation == expected else { return false }
+                  generation == expected else { return false }
             phase = .releaseRequired
             return true
         }
@@ -196,7 +196,7 @@ final class RecoverySessionPolicy {
         locked {
             expire(clock())
             return inFlight == token && phase == .releaseRequired &&
-                session != nil && generation == expected
+                generation == expected
         }
     }
 
