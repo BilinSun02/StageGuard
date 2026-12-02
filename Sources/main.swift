@@ -1089,7 +1089,14 @@ final class Engine {
                   "addedVisible=\(current.visible.subtracting(previousVisible).sorted()) " +
                   "lost=\(previous.visible.subtracting(current.visible).sorted()) " +
                   "visible=\(current.visible.sorted()) strip=\(current.groups.map { $0.sorted() }) " +
-                  "readingPID=\(String(describing: reading.foregroundPID)) livePID=\(String(describing: live))")
+                  "readingPID=\(String(describing: reading.foregroundPID)) livePID=\(String(describing: live)) " +
+                  "readStartedUptime=\(readStarted) readToDecisionSeconds=\(checkedAt - readStarted) " +
+                  "remainingSeconds=\(hold.policy.deadline - checkedAt) " +
+                  "lastEvaluatedUptime=\(String(describing: hold.policy.lastEvaluatedAt)) " +
+                  "evaluatedCurrentSample=\(hold.policy.lastEvaluatedAt == checkedAt) " +
+                  "lastEvaluation=\(hold.policy.lastEvaluation) lastAccounted=\(hold.policy.lastAccounted.sorted()) " +
+                  "lastMissing=\(hold.policy.lastMissing.sorted()) " +
+                  "pinnedPID=\(String(describing: hold.policy.pinnedPID)) stableSamples=\(hold.policy.stableSamples)")
         switch decision {
         case .waiting:
             emptyStripTransition = hold
