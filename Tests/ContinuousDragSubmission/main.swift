@@ -60,7 +60,7 @@ for gate in 1...13 {
     check("gate refusal \(gate) still releases once", result.result == .interrupted &&
         result.attempted == [.down] + Array(repeating: .drag, count: gate-1) + [.up] &&
         f.attempts == result.attempted && f.cancels == 1 && f.finishCalls == 0 &&
-        f.order.suffix(2) == ["cancel", "up"])
+        f.order.suffix(2) == ["up", "cancel"])
 }
 let drag = Fixture(); drag.rejectRecord = .drag
 check("drag evidence refusal still releases", drag.run().attempted == [.down, .up] && drag.cancels == 1)
