@@ -74,4 +74,42 @@ check("finish refusal does not repost release", finishResult.result == .interrup
     finishResult.attempted == P.sequence && finish.cancels == 1 &&
     finish.order.suffix(3) == ["up", "finish", "cancel"])
 check("release attempt distinct from delivery", success.releaseAttempted && !unprepared.run().releaseAttempted)
+// A receiver pumped only between drags has a pending last drag when up is due.
+func asynchronousReceiptTrial(separateRelease: Bool, releaseHealthy: Bool) -> (S.Report, Int, Int, Int, Int, Int) {
+    var attempted: [P.Mouse] = []
+    var received: [P.Mouse] = []
+    var pendingAtRelease = -1
+    var paces = 0
+    var cancels = 0
+    var releaseGates = 0
+    let releaseGate: (() -> Bool)? = separateRelease ? {
+        releaseGates += 1
+        pendingAtRelease = attempted.count - received.count
+        return releaseHealthy
+    } : nil
+    let result = S.run(prepared: true, admit: { true }, begin: { true },
+        admitDrag: { attempted.count == received.count },
+        admitRelease: releaseGate, record: { _ in true },
+        submit: { attempted.append($0) }, pace: {
+            paces += 1
+            received = attempted
+        }, finish: { true }, cancel: { cancels += 1 })
+    // Drain is separate from submission; only now is every event observed.
+    received = attempted
+    return (result, received.count, pendingAtRelease, paces, cancels, releaseGates)
+}
+let legacyAsync = asynchronousReceiptTrial(separateRelease: false, releaseHealthy: true)
+check("legacy asynchronous last drag rejects despite complete eventual receipts",
+    legacyAsync.0.result == .interrupted && legacyAsync.0.attempted == P.sequence &&
+    legacyAsync.1 == 14 && legacyAsync.3 == 12 && legacyAsync.4 == 1)
+let separateAsync = asynchronousReceiptTrial(separateRelease: true, releaseHealthy: true)
+check("separate release gate allows pending last drag without extra pacing",
+    separateAsync.0.result == .submitted && separateAsync.0.attempted == P.sequence &&
+    separateAsync.1 == 14 && separateAsync.2 == 1 && separateAsync.3 == 12 &&
+    separateAsync.4 == 0 && separateAsync.5 == 1)
+let unsafeRelease = asynchronousReceiptTrial(separateRelease: true, releaseHealthy: false)
+check("release health refusal still attempts release exactly once and rejects",
+    unsafeRelease.0.result == .interrupted && unsafeRelease.0.attempted == P.sequence &&
+    unsafeRelease.0.releaseAttempted && unsafeRelease.3 == 12 &&
+    unsafeRelease.4 == 1 && unsafeRelease.5 == 1)
 exit(failures == 0 ? 0 : 1)
