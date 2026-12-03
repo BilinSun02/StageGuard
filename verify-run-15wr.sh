@@ -301,7 +301,7 @@ check_unarmed() {
     done
 }
 warm="$wwork/runtime-arm"
-wlog="$wwork/lifecycle.log"
+selflog="$wwork/lifecycle.log"
 wonce="$wwork/15wr-run-once"
 check_prepared() {
     check_prior_compact
@@ -321,11 +321,11 @@ fresh() {
     [[ ! -e "$wonce" && ! -L "$wonce" ]] || fail "trial already reserved; no retry"
 }
 show_evidence() {
-    if [[ -f "$wlog" && ! -L "$wlog" ]]; then
+    if [[ -f "$selflog" && ! -L "$selflog" ]]; then
         echo "--- SELF-RECEIPT LIFECYCLE ---"
-        cat "$wlog"
-        stat -f 'mode=%Lp owner=%Su' "$wlog"
-        shasum -a 256 "$wlog" | awk '{printf "15WR LOG SHA256 "; for(i=1;i<=8;i++) printf "%s%s", substr($1,(i-1)*8+1,8), (i==8?"\n":" ")}'
+        cat "$selflog"
+        stat -f 'mode=%Lp owner=%Su' "$selflog"
+        shasum -a 256 "$selflog" | awk '{printf "15WR LOG SHA256 "; for(i=1;i<=8;i++) printf "%s%s", substr($1,(i-1)*8+1,8), (i==8?"\n":" ")}'
     else
         echo "15WR LIFECYCLE ABSENT"
     fi
