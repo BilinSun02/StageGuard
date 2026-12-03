@@ -195,7 +195,7 @@ check_all() {
 check_veto_accepted() {
     check_all
     [[ "$(sed -n '1p' "$rwork/identity")" == 46baa8012335d42c4a10fada2ab697d30e793063 &&
-       "$(sed -n '2p' "$rwork/identity")" == c1ec0fd9f56d62ea6b5fb16629ccf27848d79e45d56824f2a3c425686bfdac5 ]] || fail "15r identity mismatch"
+       "$(sed -n '2p' "$rwork/identity")" == c1ec0fd9f56d62ea6b5fb16629ccf27848d79e45d56824f24a3c425686ffdac5 ]] || fail "15r identity mismatch"
     [[ -d "$ronce" && ! -L "$ronce" && -f "$rlog" && ! -L "$rlog" && -f "$rwlog" && ! -L "$rwlog" ]] || fail "15r evidence missing"
     [[ "$(shasum -a 256 "$rlog" | awk '{print $1}')" == 3301ddc0ea2886f0f78c1d2f4c18878700b1e31364d19f3caae8d55759bcff15 &&
        "$(shasum -a 256 "$rwlog" | awk '{print $1}')" == de06cf925ed08a0c4fbb52d0c0f427d2b621761d2bccf1e79b041d3c70d18750 ]] || fail "15r evidence digest mismatch"
