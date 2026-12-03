@@ -572,7 +572,7 @@ check_aa_identity() {
 [[ $# == 0 ]] || fail "no arguments expected"
 check_prior_aa
 check_aa_identity
-[[ "$(sed -n '1p' "$aawork/identity")" == 897f357633d076e864989858d9fc6b0d57a6419 &&
+[[ "$(sed -n '1p' "$aawork/identity")" == 897f357633d076e8649898588d9fc6b0d57a6419 &&
    "$(sed -n '2p' "$aawork/identity")" == 213b6d23074a0034ad4aeec1fe3cd07ae0a22c3c32e87a1be1fe83df484f1f73 ]] || fail "15aa identity mismatch"
 [[ -d "$aaonce" && ! -L "$aaonce" && ! -e "$aaarm" && ! -L "$aaarm" &&
    -f "$aalog" && ! -L "$aalog" ]] || fail "15aa lifecycle missing or arm remains"
