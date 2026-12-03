@@ -193,7 +193,7 @@ PINS
 
 fresh() {
     for p in "$tlog" "$tonce" "$twlog"; do
-        [[ ! -e "$p" && ! -L "$p" ]] || fail "existing contrast trial evidence; preserve it"
+        [[ ! -e "$p" && ! -L "$p" ]] || fail "existing timing trial evidence; preserve it"
     done
 }
 record() { printf '%s\n' "$*" | tee -a "$twlog"; }
@@ -278,7 +278,7 @@ case "$1" in
         fi
         show_evidence
         check_all
-        echo "15OT RUN RETURNED: revoke exact contrast grant; verdict from paired evidence"
+        echo "15OT RUN RETURNED: revoke exact timing grant; verdict from paired evidence"
         ;;
     final)
         show_evidence
