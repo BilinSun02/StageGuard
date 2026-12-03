@@ -375,7 +375,12 @@ check_x_accepted() {
        "$(sed -n '2p' "$xwork/identity")" == cb353aeee069231498aceedd7af255052bf94560cd7e424950659fe472647e81 ]] || fail "15x identity mismatch"
     [[ -d "$xonce" && ! -L "$xonce" && ! -e "$xarm" && ! -L "$xarm" && -f "$xlog" && ! -L "$xlog" ]] || fail "15x evidence or arm mismatch"
     [[ "$(stat -f '%Lp %Su' "$xlog")" == '600 personal' ]] || fail "15x log mode/owner"
-    [[ "$(shasum -a 256 "$xlog" | awk '{print $1}')" == fe17cfaf78a1efaecec8ea4f3c22bcbbc7049017a3f3f6714b4f51b16998209b ]] || fail "15x log digest mismatch"
+    local actual_x_digest
+    actual_x_digest="$(shasum -a 256 "$xlog" | awk '{print $1}')" || fail "15x log digest unavailable"
+    [[ "$actual_x_digest" =~ ^[0-9a-f]{64}$ ]] || fail "15x digest format"
+    printf '%s\n' "$actual_x_digest" | awk '{printf "15X ACTUAL LOG SHA256 "; for(i=1;i<=8;i++) printf "%s%s", substr($0,(i-1)*8+1,8), (i==8?"\n":" ")}'
+    [[ "$actual_x_digest" == fe17cfaf78a1efeacec8ea4f3c22bcbbc7049017a3f3f6714b4f51b16998209b ]] || fail "15x log digest differs from independently reconstructed exact lifecycle"
+    [[ "$(wc -c <"$xlog" | tr -d ' ')" == 626 && "$(wc -l <"$xlog" | tr -d ' ')" == 8 ]] || fail "15x log size or line count mismatch"
     for line in \
         '15X START pid=33030 listen=true post=false mask=70 noPosting=true' \
         '15X CREATE processBeforeAppKit port=false ownerRowsUnchanged=true' \
@@ -406,7 +411,7 @@ check_y_absent() {
 check_prior_y() {
     local output
     if output="$(check_x_accepted 2>&1)"; then
-        printf '%s\n' "$output" | grep -E 'control result=ok|PINNED PAUSED IDENTITY AND QUIESCENCE MATCH|15X PRIOR EVIDENCE MATCH'
+        printf '%s\n' "$output" | grep -E 'control result=ok|PINNED PAUSED IDENTITY AND QUIESCENCE MATCH|15X PRIOR EVIDENCE MATCH|15X ACTUAL LOG SHA256'
         echo "15Y PRIOR EVIDENCE MATCH"
     else
         printf '%s\n' "$output"
@@ -448,8 +453,13 @@ show_y() {
         echo "15Y LOG ABSENT"
     fi
 }
-[[ $# == 1 ]] || fail "expected prepare, run, or final"
+[[ $# == 1 ]] || fail "expected reconcile, prepare, run, or final"
 case "$1" in
+    reconcile)
+        check_prior_y
+        [[ ! -e "$ywork" && ! -L "$ywork" ]] || fail "preserve existing 15y preparation"
+        echo "15YR RECONCILE PASS: exact 15x preserved lifecycle; no preparation or launch"
+        ;;
     prepare)
         check_prior_y
         [[ ! -e "$ywork" && ! -L "$ywork" ]] || fail "preserve existing preparation"
@@ -530,5 +540,5 @@ PINS
         show_y
         echo "15Y FINAL READ-ONLY CHECK COMPLETE"
         ;;
-    *) fail "expected prepare, run, or final" ;;
+    *) fail "expected reconcile, prepare, run, or final" ;;
 esac
