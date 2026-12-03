@@ -177,8 +177,8 @@ xcrun swiftc -swift-version 5 Sources/ContinuousDragObservationPolicy.swift Sour
 "$out/policy-tests" | tee "$out/policy-tests.log"
 "$out/ingress-tests" | tee "$out/ingress-tests.log"
 [[ "$(grep -c '^PASS ' "$out/policy-tests.log")" == 46 ]] || fail "policy test count mismatch"
-[[ "$(grep -c '^PASS ' "$out/ingress-tests.log")" == 15 ]] || fail "ingress test count mismatch"
-echo "61 MODELED CHECKS PASS"
+[[ "$(grep -c '^PASS ' "$out/ingress-tests.log")" == 16 ]] || fail "ingress test count mismatch"
+echo "62 MODELED CHECKS PASS"
 check_accepted
 touch "$out/complete"
 echo "15P PASS: isolated native fixture checks only; no runtime integration"
