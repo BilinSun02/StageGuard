@@ -131,7 +131,7 @@ private var evidence: FileHandle?
 private var evidenceFailed = false
 private func openEvidence() -> Bool {
     let path = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("sg15ba-preparation/lifecycle.log").path
+        .appendingPathComponent("sg15bar-preparation/lifecycle.log").path
     let fd = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
     guard fd >= 0 else { return false }
     evidence = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -249,7 +249,7 @@ private final class FixtureView: NSView {
 
 private func experiment() -> Int32 {
     let fm = FileManager.default
-    let work = fm.homeDirectoryForCurrentUser.appendingPathComponent("sg15ba-preparation")
+    let work = fm.homeDirectoryForCurrentUser.appendingPathComponent("sg15bar-preparation")
     let arm = work.appendingPathComponent("runtime-arm")
     var isDirectory: ObjCBool = false
     // This preparation assignment does not create the arm directory.

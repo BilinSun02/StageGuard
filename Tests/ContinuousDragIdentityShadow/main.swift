@@ -29,7 +29,7 @@ guard let source = CGEventSource(stateID: .privateState),
 }
 event.setIntegerValueField(.eventSourceUserData, value: tag)
 let originalExact = event.getIntegerValueField(.eventSourceUserData) == tag
-let view = FixtureView(frame: .zero)
+private let view = FixtureView(frame: .zero)
 let pass = originalExact && view.compare(event)
 print("15BA SHADOW RESULT confirmed=\(pass) originalExact=\(originalExact) noWindow=true noPosting=true noDispatch=true")
 exit(pass ? 0 : 2)
