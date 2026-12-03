@@ -19,6 +19,7 @@ struct ContinuousDragSubmission {
     // evidence is rejected, cancellation occurs, or admission expires.
     static func run(prepared: Bool, admit: () -> Bool,
                     begin: () -> Bool, admitDrag: () -> Bool,
+                    admitRelease: (() -> Bool)? = nil,
                     record: (P.Mouse) -> Bool,
                     submit: (P.Mouse) -> Void,
                     pace: () -> Void, finish: () -> Bool,
@@ -44,7 +45,9 @@ struct ContinuousDragSubmission {
             attempt(.drag)
         }
         if complete {
-            complete = admitDrag() && record(.up)
+            // Release admission must not wait for the last drag receipt.
+            // Legacy callers keep their original gate unless explicitly separated.
+            complete = (admitRelease?() ?? admitDrag()) && record(.up)
         }
         // Bypass evidence/admission refusal only for the prepared release.
         // Release precedes cancellation/reporting callbacks.
