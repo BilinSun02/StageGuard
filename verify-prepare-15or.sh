@@ -81,15 +81,9 @@ codesign --verify --strict -R '=identifier "local.stageguard.lifecycleprobe"' "$
 codesign -dv --verbose=4 "$app" >"$work/signature.log" 2>&1
 grep -Fx "Signature=adhoc" "$work/signature.log" || fail "expected ad-hoc signature"
 grep -Fx "Identifier=local.stageguard.lifecycleprobe" "$work/signature.log" || fail "unexpected signing identifier"
-grep -E '^CDHash=[0-9a-f]+
+grep -E '^CDHash=[0-9a-f]+$' "$work/signature.log" || fail "missing CDHash"
 shasum -a 256 "$app/Contents/MacOS/StageGuardLifecycleProbe" | tee "$work/executable.sha256"
 [[ ! -e "$work/lifecycle.log" ]] || fail "unexpected launch evidence"
 check_paused
 touch "$work/complete"
 echo "15OR PASS: separate diagnostic built and ad-hoc signed; not launched or authorized"
- "$work/signature.log" || fail "missing CDHash"
-shasum -a 256 "$app/Contents/MacOS/StageGuardLifecycleProbe" | tee "$work/executable.sha256"
-[[ ! -e "$work/lifecycle.log" ]] || fail "unexpected launch evidence"
-check_paused
-touch "$work/complete"
-echo "15O PASS: separate diagnostic built and signed; not launched or authorized"
