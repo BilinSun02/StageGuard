@@ -46,9 +46,10 @@ struct ContinuousDragSubmission {
         if complete {
             complete = admitDrag() && record(.up)
         }
-        if !complete { cancel() }
         // Bypass evidence/admission refusal only for the prepared release.
+        // Release precedes cancellation/reporting callbacks.
         attempt(.up)
+        if !complete { cancel() }
         if complete && finish() {
             return Report(result: .submitted, attempted: attempted)
         }
