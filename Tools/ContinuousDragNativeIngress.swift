@@ -3,8 +3,8 @@ import CoreGraphics
 import CoreFoundation
 
 // Experimental native bridge; not linked into StageGuard.
-// Caller creates a single listen-only port/source, attaches to the main default
-// mode, and takes a registration snapshot before creation. Caller owns cleanup
+// Caller creates a single listen-only port/source, attaches to the declared main run-loop mode
+// or common-mode set, and takes a registration snapshot before creation. Caller owns cleanup
 // until init succeeds; after success this object owns retirement.
 // CG registration rows cannot independently bind a registration ID to a port.
 // Caller must establish that association by serialized creation, and keep
@@ -23,6 +23,8 @@ final class ContinuousDragNativeIngress {
     private let port: CFMachPort
     private let source: CFRunLoopSource
     private let loop: CFRunLoop
+    private let attachmentMode: CFRunLoopMode
+    private let requiredModes: [CFRunLoopMode]
     private let id: UInt32
     private let owner: Int32
     private let lifetime: UUID
@@ -35,12 +37,17 @@ final class ContinuousDragNativeIngress {
     var cleanupConfirmed: Bool { ingress.policy.cleanupConfirmed }
 
     init?(port: CFMachPort, source: CFRunLoopSource, before: [R.Row]?,
-          generation: UInt64, tag: Int64, deadline: TimeInterval, drainDuration: TimeInterval) {
+          generation: UInt64, tag: Int64, deadline: TimeInterval, drainDuration: TimeInterval,
+          attachmentMode: CFRunLoopMode = .defaultMode, requiredModes: [CFRunLoopMode] = [.defaultMode]) {
         precondition(Thread.isMainThread)
         let loop = CFRunLoopGetMain()!
         let owner = ProcessInfo.processInfo.processIdentifier
-        guard CFMachPortIsValid(port), CGEvent.tapIsEnabled(tap: port),
-              CFRunLoopContainsSource(loop, source, .defaultMode),
+        guard !requiredModes.isEmpty, !requiredModes.contains(.commonModes),
+              requiredModes.contains(.defaultMode),
+              (attachmentMode == .commonModes || requiredModes.allSatisfy({ $0 == attachmentMode })),
+              CFMachPortIsValid(port), CGEvent.tapIsEnabled(tap: port),
+              CFRunLoopContainsSource(loop, source, attachmentMode),
+              requiredModes.allSatisfy({ CFRunLoopContainsSource(loop, source, $0) }),
               let rows = R.snapshot(),
               case .identity(let id) = R.identify(before: before, after: rows, owner: owner),
               let row = rows.first(where: { $0.id == id }) else { return nil }
@@ -53,6 +60,8 @@ final class ContinuousDragNativeIngress {
         self.port = port
         self.source = source
         self.loop = loop
+        self.attachmentMode = attachmentMode
+        self.requiredModes = requiredModes
         self.id = id
         self.owner = owner
         self.lifetime = lifetime
@@ -65,7 +74,8 @@ final class ContinuousDragNativeIngress {
     // for time between samples or callbacks never delivered to the caller.
     private func sample(generation: UInt64) -> I.Sample {
         let valid = CFMachPortIsValid(port)
-        let attached = CFRunLoopContainsSource(loop, source, .defaultMode)
+        let attached = CFRunLoopContainsSource(loop, source, attachmentMode) &&
+            requiredModes.allSatisfy { CFRunLoopContainsSource(loop, source, $0) }
         let rows = R.snapshot()
         let verified = R.verify(rows: rows, id: id, owner: owner) == .identity(id)
         let row = verified ? rows?.first(where: { $0.id == id }) : nil
@@ -132,10 +142,11 @@ final class ContinuousDragNativeIngress {
         let n = nextOrdinal()
         let before = sample(generation: generation)
         CGEvent.tapEnable(tap: port, enable: false)
-        CFRunLoopRemoveSource(loop, source, .defaultMode)
+        CFRunLoopRemoveSource(loop, source, attachmentMode)
         CFMachPortInvalidate(port)
         let invalidated = !CFMachPortIsValid(port)
-        let removed = !CFRunLoopContainsSource(loop, source, .defaultMode)
+        let removed = !CFRunLoopContainsSource(loop, source, attachmentMode) &&
+            requiredModes.allSatisfy { !CFRunLoopContainsSource(loop, source, $0) }
         var absent = false
         let end = ProcessInfo.processInfo.systemUptime + 0.5
         repeat {
