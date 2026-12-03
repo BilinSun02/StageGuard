@@ -37,7 +37,7 @@ private func pump(until deadline: TimeInterval, check: () -> Bool) -> Bool {
         guard check() else { return false }
         let remaining = deadline - ProcessInfo.processInfo.systemUptime
         if remaining > 0 {
-            _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, min(0.05, remaining), false)
+            _ = CFRunLoopRunInMode(.defaultMode, min(0.05, remaining), false)
         }
     }
     return check()
@@ -63,6 +63,7 @@ private func experiment() -> Int32 {
         return 2
     }
     let counts = Counts()
+    defer { withExtendedLifetime(counts) {} }
     guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap,
         place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: mask,
         callback: { _, type, event, context in
@@ -80,7 +81,7 @@ private func experiment() -> Int32 {
         return 2
     }
     let loop = CFRunLoopGetCurrent()
-    CFRunLoopAddSource(loop, source, kCFRunLoopDefaultMode)
+    CFRunLoopAddSource(loop, source, .defaultMode)
     CGEvent.tapEnable(tap: port, enable: true)
     let identity = R.identify(before: before, after: R.snapshot(), owner: pid)
     var id: UInt32?
@@ -91,7 +92,7 @@ private func experiment() -> Int32 {
         id = value
         func live() -> Bool {
             CFMachPortIsValid(port) && CGEvent.tapIsEnabled(tap: port) &&
-                CFRunLoopContainsSource(loop, source, kCFRunLoopDefaultMode) &&
+                CFRunLoopContainsSource(loop, source, .defaultMode) &&
                 counts.disabled == 0 &&
                 R.verify(rows: R.snapshot(), id: value, owner: pid) == .identity(value)
         }
@@ -111,10 +112,10 @@ private func experiment() -> Int32 {
     }
     // Always retire locally, even on failure. No retry or re-enable.
     CGEvent.tapEnable(tap: port, enable: false)
-    CFRunLoopRemoveSource(loop, source, kCFRunLoopDefaultMode)
+    CFRunLoopRemoveSource(loop, source, .defaultMode)
     CFMachPortInvalidate(port)
     let invalidated = !CFMachPortIsValid(port)
-    let removed = !CFRunLoopContainsSource(loop, source, kCFRunLoopDefaultMode)
+    let removed = !CFRunLoopContainsSource(loop, source, .defaultMode)
     var absent = false
     if let id {
         let deadline = ProcessInfo.processInfo.systemUptime + 0.5
