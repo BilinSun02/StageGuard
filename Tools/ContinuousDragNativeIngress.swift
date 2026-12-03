@@ -102,26 +102,25 @@ final class ContinuousDragNativeIngress {
         }
     }
 
-    // No keycodes, coordinates, strings or event objects retained. For the
-    // existing tagged left-button receipt model, read only tag and source PID.
-    // Other input and disable callbacks permanently reject the evidence.
-    func callback(_ type: CGEventType, event: CGEvent, generation: UInt64) {
-        precondition(Thread.isMainThread)
+    // Native callback classification, factored for unposted in-memory fixtures.
+    // Never retain an event, keycode, coordinates, or payload.
+    static func classify(_ type: CGEventType, event: CGEvent) -> P.Event {
         let kind: P.Mouse
         switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            submit(.disabled, generation: generation)
-            return
+        case .tapDisabledByTimeout, .tapDisabledByUserInput: return .disabled
         case .leftMouseDown: kind = .down
         case .leftMouseDragged: kind = .drag
         case .leftMouseUp: kind = .up
-        default:
-            submit(.unmatchedInput, generation: generation)
-            return
+        default: return .unmatchedInput
         }
-        submit(.receipt(kind,
+        return .receipt(kind,
             tag: event.getIntegerValueField(.eventSourceUserData),
-            pid: event.getIntegerValueField(.eventSourceUnixProcessID)), generation: generation)
+            pid: event.getIntegerValueField(.eventSourceUnixProcessID))
+    }
+
+    func callback(_ type: CGEventType, event: CGEvent, generation: UInt64) {
+        precondition(Thread.isMainThread)
+        submit(Self.classify(type, event: event), generation: generation)
     }
 
     // Explicit teardown only, not inferred from the registration list.
