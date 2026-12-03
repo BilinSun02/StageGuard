@@ -34,7 +34,7 @@ private var evidence: FileHandle?
 private var evidenceFailed = false
 private func openEvidence() -> Bool {
     let path = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("sg15o-preparation/lifecycle.log").path
+        .appendingPathComponent("sg15or-preparation/lifecycle.log").path
     let fd = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
     guard fd >= 0 else { return false }
     evidence = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
