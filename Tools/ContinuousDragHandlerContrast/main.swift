@@ -254,7 +254,9 @@ private func experiment() -> Int32 {
               let point = fixturePoint, let screen = NSScreen.screens.first,
               NSScreen.screens.count == 1,
               app.activationPolicy() == .accessory, app.isActive,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               window.isVisible, window.isKeyWindow, window.isOnActiveSpace,
+              window.occlusionState.contains(.visible),
               window.windowNumber > 0, window.frame == frame,
               app.windows.filter({ $0.isVisible }).count == 1,
               window.contentView === fixtureView else { return false }
@@ -267,6 +269,7 @@ private func experiment() -> Int32 {
         if let window = fixtureWindow {
             window.orderOut(nil)
             window.close()
+            fixtureWindow = nil
         }
     }
     defer { closeFixture() }
