@@ -425,8 +425,8 @@ check_y_identity() {
     cdhash="$(sed -n '1p' "$ywork/identity")"
     digest="$(sed -n '2p' "$ywork/identity")"
     [[ "$cdhash" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^[0-9a-f]{64}$ ]] || fail "identity format"
-    codesign --verify --strict -R '=identifier "local.stageguard.initializedreceipt"' "$yapp"
-    sig="$(codesign -dv --verbose=4 "$yapp" 2>&1)"
+    codesign --verify --strict -R '=identifier "local.stageguard.initializedreceipt"' "$yapp" || fail "15y signature mismatch"
+    sig="$(codesign -dv --verbose=4 "$yapp" 2>&1)" || fail "15y signature details unavailable"
     printf '%s\n' "$sig" | grep -Fx 'Signature=adhoc' || fail "not ad-hoc"
     printf '%s\n' "$sig" | grep -Fx "CDHash=$cdhash" || fail "CDHash mismatch"
     [[ "$(shasum -a 256 "$yexe" | awk '{print $1}')" == "$digest" ]] || fail "executable mismatch"
@@ -449,7 +449,7 @@ check_y_partial() {
         fail "15y log digest mismatch"
     fi
     [[ "$(wc -l <"$ylog" | tr -d ' ')" == 7 ]] || fail "15y line count"
-    grep -Eq '^15Y START pid=[0-9]+ target=self route=processDirected$' "$ylog" || fail "15y start"
+    grep -Fxq '15Y START pid=35150 target=self route=processDirected' "$ylog" || fail "15y start"
     for line in \
         '15Y APPKIT initialized=true windows=0 listen=true post=true' \
         '15Y REGISTERED id=289700723 ownerAndTargetSelf=true mask=70' \
