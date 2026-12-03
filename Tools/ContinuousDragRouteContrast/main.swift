@@ -219,7 +219,7 @@ private func experiment() -> Int32 {
         let quiet = pump(until: ProcessInfo.processInfo.systemUptime + 10) {
             live() && idleButtons() && sessionHealthy() && session.matched == 0 && !receiver.rejected && receiver.received.isEmpty && !evidenceFailed
         }
-        report("15AA QUIET clean=\(quiet) scope=processLocal")
+        report("15AA QUIET clean=\(quiet) scope=dualObserved")
         if quiet, let eventSource = CGEventSource(stateID: .privateState),
            let cursor = CGEvent(source: nil)?.location {
             // No coordinate displacement; no UI target. Do not forge source PID.
@@ -276,7 +276,9 @@ private func experiment() -> Int32 {
                         receiver.rejected = true
                         bridge.control(.cancel, generation: generation)
                     })
-                let drained = pump(until: ProcessInfo.processInfo.systemUptime + 1.1) { live() && !evidenceFailed }
+                let drained = pump(until: ProcessInfo.processInfo.systemUptime + 1.1) {
+                    live() && sessionHealthy() && !evidenceFailed
+                }
                 let submitted = result.result == .submitted
                 let attemptedExact = result.attempted == P.sequence
                 let receivedExact = receiver.received == P.sequence
