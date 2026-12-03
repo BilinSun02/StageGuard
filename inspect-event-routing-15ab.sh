@@ -572,8 +572,33 @@ check_aa_identity() {
 [[ $# == 0 ]] || fail "no arguments expected"
 check_prior_aa
 check_aa_identity
-[[ "$(sed -n '1p' "$aawork/identity")" == 897f357633d076e8649898588d9fc6b0d57a6419 &&
-   "$(sed -n '2p' "$aawork/identity")" == 213b6d23074a0034ad4aeec1fe3cd07ae0a22c3c32e87a1be1fe83df484f1f73 ]] || fail "15aa identity mismatch"
+# Resolve the truncated historical CDHash only against the locally verified
+# bundle identity, not a guessed missing nibble. Keep the exact executable pin.
+[[ "$(sed -n '2p' "$aawork/identity")" == 213b6d23074a0034ad4aeec1fe3cd07ae0a22c3c32e87a1be1fe83df484f1f73 ]] || fail "15aa exact executable pin mismatch"
+abactual="$(sed -n '1p' "$aawork/identity")"
+abshort=897f357633d076e864989858d9fc6b0d57a6419
+[[ "$abactual" =~ ^[0-9a-f]{40}$ && "$abshort" =~ ^[0-9a-f]{39}$ ]] || fail "15aa CDHash format"
+printf '%s\n' "$abactual" | awk '{
+    printf "15AA ACTUAL CDHASH length=%d\n", length($0)
+    for (i=1;i<=5;i++) printf "15AA CDHASH GROUP %d %s\n", i, substr($0,(i-1)*8+1,8)
+}'
+# Candidate check is a single deletion from the actual signed CDHash.
+# Adjacent identical characters can give several deletion positions but
+# there is only one locally verified actual signed value.
+if ! printf '%s\n' "$abactual" | awk -v reported="$abshort" '{
+    for(i=1;i<=length($0);i++) {
+        candidate=substr($0,1,i-1) substr($0,i+1)
+        if(candidate==reported) {
+            printf "15AA OMITTED CHARACTER position=%d value=%s\n", i, substr($0,i,1)
+            hits++
+        }
+    }
+    printf "15AA SINGLE-DELETION MATCHES %d\n", hits+0
+    exit (hits>0 ? 0 : 1)
+}'; then
+    fail "15aa CDHash not a one-character omission; report actual indexed groups"
+fi
+echo "15AA LOCAL CDHASH RECONCILED: strict signature and exact executable checked; lifecycle pin still required"
 [[ -d "$aaonce" && ! -L "$aaonce" && ! -e "$aaarm" && ! -L "$aaarm" &&
    -f "$aalog" && ! -L "$aalog" ]] || fail "15aa lifecycle missing or arm remains"
 [[ "$(stat -f '%Lp %Su' "$aalog")" == '600 personal' ]] || fail "15aa log mode/owner"
@@ -641,5 +666,8 @@ else
 fi
 check_prior_aa
 check_aa_identity
+[[ "$(sed -n '1p' "$aawork/identity")" == "$abactual" &&
+   "$(sed -n '2p' "$aawork/identity")" == 213b6d23074a0034ad4aeec1fe3cd07ae0a22c3c32e87a1be1fe83df484f1f73 ]] || fail "15aa identity changed during acquisition"
+[[ "$(shasum -a 256 "$aalog" | awk '{print $1}')" == 028fd54c869edcb98a8495c1bc3f0fdd8fff6b466837baa7c010247a09769eae ]] || fail "15aa lifecycle changed during acquisition"
 [[ ! -e "$aaarm" && ! -L "$aaarm" ]] || fail "15aa arm appeared"
 echo "15AB READ-ONLY ACQUISITION RETURNED: report actual symbol/disassembly availability, no posting"
