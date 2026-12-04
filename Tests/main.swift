@@ -1176,6 +1176,37 @@ for type in [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [2] {
     receipt.observe(tag: 12345, sourcePID: 42) { receiptSample(type) }
 }
 check(receipt.completeSequence && receipt.samples.count == 14, "tagged down drag up sequence observed")
+check(!receipt.authenticatedCompleteSequence, "unmatched input disqualifies a complete shape")
+let exactReceiptTypes = [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [UInt32(2)]
+func makeAuthenticatedReceipt(tag: Int64 = 17, ownPID: Int64 = 42,
+                              types: [UInt32] = exactReceiptTypes,
+                              foreignIndex: Int? = nil) -> DragReceiptTrace {
+    var trace = DragReceiptTrace(tag: tag, ownPID: ownPID)
+    for (index, type) in types.enumerated() {
+        let sourcePID: Int64 = index == foreignIndex ? 77 : ownPID
+        trace.observe(tag: tag, sourcePID: sourcePID) {
+            .init(type: type, timestamp: UInt64(index), receivedAt: Double(index),
+                  number: 7, x: 10, y: 20, flags: 0, clickState: 1,
+                  sourcePID: sourcePID, targetPID: 99)
+        }
+    }
+    return trace
+}
+var authenticated = makeAuthenticatedReceipt()
+check(authenticated.authenticatedCompleteSequence, "clean exact 14-event source-authenticated sequence")
+check(!makeAuthenticatedReceipt(types: [1, 2]).authenticatedCompleteSequence, "partial receipt cannot authorize restoration")
+check(!makeAuthenticatedReceipt(types: exactReceiptTypes + [2]).authenticatedCompleteSequence, "duplicate release cannot authorize restoration")
+check(!makeAuthenticatedReceipt(types: [2] + Array(exactReceiptTypes.dropFirst())).authenticatedCompleteSequence, "wrong receipt order cannot authorize restoration")
+let wrongSourceReceipt = makeAuthenticatedReceipt(foreignIndex: 5)
+check(wrongSourceReceipt.completeSequence && !wrongSourceReceipt.authenticatedCompleteSequence,
+      "matching tag and complete shape do not authenticate foreign PID")
+check(!makeAuthenticatedReceipt(tag: 0).authenticatedCompleteSequence, "zero tag refused")
+check(!makeAuthenticatedReceipt(ownPID: 0).authenticatedCompleteSequence, "zero source PID refused")
+authenticated.noteDisabled()
+check(!authenticated.authenticatedCompleteSequence, "disabled observer refuses restoration")
+var overflowAuthenticated = makeAuthenticatedReceipt()
+for _ in 0..<65 { overflowAuthenticated.observe(tag: 17, sourcePID: 42) { receiptSample(6) } }
+check(!overflowAuthenticated.authenticatedCompleteSequence && overflowAuthenticated.overflow > 0, "overflow refuses restoration")
 var duplicateUpReceipt = DragReceiptTrace(tag: 54321, ownPID: 42)
 let duplicateUpSequence = [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [UInt32(2), UInt32(2)]
 for (index, type) in duplicateUpSequence.enumerated() {

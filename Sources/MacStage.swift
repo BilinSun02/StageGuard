@@ -259,6 +259,7 @@ struct DragMouseProbeSummary {
     let disabledCount: Int
     let overflow: Int
     let enabledAtStop: Bool
+    let authenticatedCompleteSequence: Bool
 }
 
 struct DragRestorationResult {
@@ -583,7 +584,8 @@ private final class DragMouseProbe {
         return DragMouseProbeSummary(diagnostics: diagnostics, taggedCount: trace.samples.count,
                                      untaggedCount: trace.untaggedCount,
                                      disabledCount: trace.disabledCount, overflow: trace.overflow,
-                                     enabledAtStop: enabledAtStop)
+                                     enabledAtStop: enabledAtStop,
+                                     authenticatedCompleteSequence: trace.authenticatedCompleteSequence)
     }
 }
 
@@ -2183,7 +2185,7 @@ final class MacStage {
                     lastDragInputBoundary = ProcessInfo.processInfo.systemUptime
                     let summary = DispatchQueue.main.sync { probe.stop() }
                     lastDragProbeClean = dragSubmitted && probe.veto.isClean && summary.enabledAtStop &&
-                        summary.taggedCount > 0 &&
+                        summary.authenticatedCompleteSequence &&
                         summary.untaggedCount == 0 && summary.disabledCount == 0 && summary.overflow == 0
                     log("Drag receipt group=\(ids.sorted()) status=active submitted=\(dragSubmitted) " +
                         "restorationObserverClean=\(lastDragProbeClean) " + summary.diagnostics)

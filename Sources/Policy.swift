@@ -1186,11 +1186,21 @@ struct DragReceiptTrace {
 
     var completeSequence: Bool { sequenceStatus == .complete }
 
+    // A complete shape alone is insufficient: tag-matching samples can have
+    // the wrong source PID, and unrelated input invalidates restoration.
+    // This proves only the observed sequence, not continuity, target delivery,
+    // group membership, effective registration or tap retirement.
+    var authenticatedCompleteSequence: Bool {
+        tag > 0 && ownPID > 0 && completeSequence && untaggedCount == 0 &&
+            samples.allSatisfy { $0.sourcePID == ownPID }
+    }
+
     var diagnostics: String {
         let gaps = zip(samples, samples.dropFirst()).map { ($1.receivedAt - $0.receivedAt) * 1000 }
         return "tag=\(tag) taggedCount=\(samples.count) untaggedCount=\(untaggedCount) " +
             "ownUntaggedCount=\(ownUntaggedCount) overflow=\(overflow) disabledCount=\(disabledCount) " +
             "sequenceStatus=\(sequenceStatus.rawValue) completeSequence=\(completeSequence) " +
+            "authenticatedCompleteSequence=\(authenticatedCompleteSequence) " +
             "mouseUpCount=\(mouseUpCount) extraMouseUpCount=\(extraMouseUpCount) " +
             "adjacentExactDuplicateCount=\(adjacentExactDuplicateCount) receivedTypes=\(samples.map(\.type)) " +
             "receivedTimestampsNs=\(samples.map(\.timestamp)) receivedGapsMs=\(gaps) " +
