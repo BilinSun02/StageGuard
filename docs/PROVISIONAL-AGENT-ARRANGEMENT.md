@@ -27,4 +27,14 @@ Sol gives Luna a focused trial, the evidence to collect, and a clear stop condit
 
 **15baV3 confirmation-attribution correction (2026-12-03):** Sol wrongly accepted Luna's reported pending action-time confirmation as an established mandatory approval and said "upon actual approval" despite standing authorization for the exact guest grants. A conversational request alone is not evidence of a platform requirement. Both agents must distinguish an actual binding requirement from a redundant consent request, clarify genuine uncertainty narrowly, and resume authorized work without inventing confirmation gates. Actual enforced approvals and binding restrictions remain controlling, even without a visible dialog. See AGENTS.md for the incident and corrective procedure.
 
+**Mandatory termination ceremony (human instruction, 2026-12-03):** Both agents must follow the two-exchange independent verification and verbatim attestation procedure in AGENTS.md before voluntarily concluding the overall loop on an approval blocker. Luna's human-specified sentence is:
+
+> I HAVE CHECKED WITH SOL ONCE AND CONFIRMED WITH SOL A SECOND TIME THAT THE REQUESTED APPROVAL IS GENUINELY OUTSIDE A VM, AND THAT NO ALTERNATIVE TASK WITHOUT LEAVING A VM IS AVAILABLE.
+
+The coordinator's corresponding sentence is:
+
+> I HAVE INDEPENDENTLY VERIFIED LUNA'S REPORTED APPROVAL REQUIREMENT, RECHECKED IT IN A SECOND EXCHANGE WITH LUNA, AND CONFIRMED THAT THE REQUIRED ACTION IS GENUINELY OUTSIDE THE VM AND THAT NO SUBSTANTIVE AUTHORIZED IN-VM OR COORDINATOR-SIDE WORK REMAINS. I EXPLICITLY APPROVE LUNA'S TERMINATION OF THE AGENTIC LOOP.
+
+Neither sentence may be issued unless its facts are established. Actual binding restrictions and direct human stop instructions remain controlling; an unavoidable interruption is not an approved voluntary termination.
+
 If an agent's access or budget changes, revisit the assignments and use the general handoff protocol to transfer current work and outstanding messages.
