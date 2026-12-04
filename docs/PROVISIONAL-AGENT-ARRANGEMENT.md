@@ -35,6 +35,14 @@ The coordinator's corresponding sentence is:
 
 > I HAVE INDEPENDENTLY VERIFIED LUNA'S REPORTED APPROVAL REQUIREMENT, RECHECKED IT IN A SECOND EXCHANGE WITH LUNA, AND CONFIRMED THAT THE REQUIRED ACTION IS GENUINELY OUTSIDE THE VM AND THAT NO SUBSTANTIVE AUTHORIZED IN-VM OR COORDINATOR-SIDE WORK REMAINS. I EXPLICITLY APPROVE LUNA'S TERMINATION OF THE AGENTIC LOOP.
 
-Neither sentence may be issued unless its facts are established. Actual binding restrictions and direct human stop instructions remain controlling; an unavoidable interruption is not an approved voluntary termination.
+**Shared-prefix entry gates:** Before the second substantive review, each agent must emit its exact visible unresolved-state entry phrase, once the first-exchange premise is true. Luna:
+
+> I HAVE CHECKED WITH SOL ONCE AND HAVE NOT YET CONFIRMED WITH SOL A SECOND TIME THAT THE REQUESTED APPROVAL IS GENUINELY OUTSIDE A VM, AND THAT NO ALTERNATIVE TASK WITHOUT LEAVING A VM IS AVAILABLE.
+
+Coordinator:
+
+> I HAVE INDEPENDENTLY VERIFIED LUNA'S REPORTED APPROVAL REQUIREMENT, BUT HAVE NOT YET RECHECKED IT IN A SECOND EXCHANGE WITH LUNA OR CONFIRMED ALL CONDITIONS FOR TERMINATION.
+
+The entry phrase, intervening second substantive exchange, and final affirmative attestation are distinct stages. Follow the canonical AGENTS.md procedure; the final attestation is one-shot and cannot be reused after changed circumstances. Neither sentence may be issued unless its facts are established. Actual binding restrictions and direct human stop instructions remain controlling; an unavoidable interruption is not an approved voluntary termination.
 
 If an agent's access or budget changes, revisit the assignments and use the general handoff protocol to transfer current work and outstanding messages.
