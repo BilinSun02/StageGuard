@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 // Read-only registration evidence. This does not create, enable, disable,
-// rearm or retire a tap, and is not linked into StageGuard. Caller must
+// rearm or retire a tap. Shared by the isolated tests and production drag adapter. Caller must
 // serialize snapshots with the real tap owner and attest actual lifecycle.
 enum ContinuousDragRegistration {
     struct Row: Equatable {
@@ -65,7 +65,7 @@ enum ContinuousDragRegistration {
     }
 
     static func verify(rows: [Row]?, id: UInt32, owner: Int32) -> Result {
-        guard owner > 0, let rows else { return .unavailable }
+        guard owner > 0, id > 0, let rows else { return .unavailable }
         guard unique(rows) else { return .ambiguous }
         guard let row = rows.first(where: { $0.id == id }),
               row.matchesRole(owner: owner) else { return .changed }
@@ -79,7 +79,7 @@ enum ContinuousDragRegistration {
     // actual owner-side port invalidation and run-loop-source removal.
     static func retirementObserved(rows: [Row]?, id: UInt32,
                                    portInvalidated: Bool, sourceRemoved: Bool) -> Bool {
-        guard portInvalidated, sourceRemoved, let rows, unique(rows) else { return false }
+        guard id > 0, portInvalidated, sourceRemoved, let rows, unique(rows) else { return false }
         return !rows.contains(where: { $0.id == id })
     }
 }

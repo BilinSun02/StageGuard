@@ -9,3 +9,5 @@ swiftc -D RECOVERY_POLICY_TESTS Sources/RecoverySessionPolicy.swift Tests/Recove
 "$TMP/recovery-session-tests"
 swiftc Sources/ContinuousDragObservationPolicy.swift Tests/ContinuousDragObservationPolicy/main.swift -o "$TMP/continuous-drag-tests"
 "$TMP/continuous-drag-tests"
+swiftc Sources/ContinuousDragObservationPolicy.swift Tools/ContinuousDragRegistration.swift Tests/ContinuousDragRegistration/main.swift -o "$TMP/continuous-drag-registration-tests"
+"$TMP/continuous-drag-registration-tests"

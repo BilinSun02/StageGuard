@@ -260,6 +260,8 @@ struct DragMouseProbeSummary {
     let overflow: Int
     let enabledAtStop: Bool
     let authenticatedCompleteSequence: Bool
+    let registrationHealthyAtStop: Bool
+    let registrationRetired: Bool
 }
 
 struct DragRestorationResult {
@@ -434,6 +436,8 @@ private final class DragMouseProbe {
     private var firstVetoUptime: TimeInterval?
     private var firstVetoKind: String?
     private var requestedMask: CGEventMask = 0
+    private let requireRegistration: Bool
+    private var registrationID: UInt32?
 
     // Diagnostic only: CGEventTapCreate can strip disallowed bits.
     // Identify our own registration only if the list is unambiguous.
@@ -471,8 +475,9 @@ private final class DragMouseProbe {
             "keyboardMaskComplete=\((row.eventsOfInterest & keyMask) == keyMask) registrations=\(registered)"
     }
 
-    init(ownPID: pid_t, recordFirstVeto: Bool = false) {
+    init(ownPID: pid_t, recordFirstVeto: Bool = false, requireRegistration: Bool = false) {
         self.recordFirstVeto = recordFirstVeto
+        self.requireRegistration = requireRegistration
         trace = DragReceiptTrace(tag: tag, ownPID: Int64(ownPID))
     }
 
@@ -496,6 +501,11 @@ private final class DragMouseProbe {
         ]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         requestedMask = mask
+        let before = requireRegistration ? ContinuousDragRegistration.snapshot() : nil
+        if requireRegistration {
+            guard mask == ContinuousDragObservationPolicy.requiredMask,
+                  before != nil else { return "registrationBaselineUnavailable" }
+        }
         guard let port = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap,
                                           place: .tailAppendEventTap, options: .listenOnly,
                                           eventsOfInterest: mask, callback: { _, type, event, context in
@@ -516,7 +526,32 @@ private final class DragMouseProbe {
             _ = stop()
             return "tapEnableFailed"
         }
+        if requireRegistration {
+            let result = ContinuousDragRegistration.identify(before: before,
+                after: ContinuousDragRegistration.snapshot(), owner: ProcessInfo.processInfo.processIdentifier)
+            guard case .identity(let id) = result else {
+                _ = stop()
+                return "registrationUnverified:\(result)"
+            }
+            registrationID = id
+            guard registrationCheckpoint() else {
+                _ = stop()
+                return "registrationCheckpointFailed"
+            }
+        }
         return "active"
+    }
+
+    // Owner/main-run-loop checkpoint only. Do not sample while a synthetic
+    // button is held. Matching samples do not establish continuous coverage.
+    func registrationCheckpoint() -> Bool {
+        guard requireRegistration, let id = registrationID,
+              let tap, CFMachPortIsValid(tap), CGEvent.tapIsEnabled(tap: tap),
+              let runLoopSource, CFRunLoopContainsSource(CFRunLoopGetMain(), runLoopSource, .commonModes) else {
+            return false
+        }
+        return ContinuousDragRegistration.verify(rows: ContinuousDragRegistration.snapshot(),
+            id: id, owner: ProcessInfo.processInfo.processIdentifier) == .identity(id)
     }
 
     private func receive(_ type: CGEventType, _ event: CGEvent) {
@@ -571,21 +606,37 @@ private final class DragMouseProbe {
 
     func stop() -> DragMouseProbeSummary {
         let enabledAtStop = tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
+        let registrationHealthyAtStop = requireRegistration && registrationCheckpoint()
+        var portInvalidated = false
+        var sourceRemoved = false
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
+            portInvalidated = !CFMachPortIsValid(tap)
         }
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+            sourceRemoved = !CFRunLoopContainsSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+        }
+        var registrationRetired = false
+        if requireRegistration, let id = registrationID {
+            registrationRetired = ContinuousDragRegistration.retirementObserved(
+                rows: ContinuousDragRegistration.snapshot(), id: id,
+                portInvalidated: portInvalidated, sourceRemoved: sourceRemoved)
         }
         tap = nil
         runLoopSource = nil
-        let diagnostics = "observer=annotatedSession listenOnly=true enabledAtStop=\(enabledAtStop) " + trace.diagnostics
+        let diagnostics = "observer=annotatedSession listenOnly=true enabledAtStop=\(enabledAtStop) " +
+            "registrationRequired=\(requireRegistration) registrationID=\(String(describing: registrationID)) " +
+            "registrationHealthyAtStop=\(registrationHealthyAtStop) registrationRetired=\(registrationRetired) " +
+            trace.diagnostics
         return DragMouseProbeSummary(diagnostics: diagnostics, taggedCount: trace.samples.count,
                                      untaggedCount: trace.untaggedCount,
                                      disabledCount: trace.disabledCount, overflow: trace.overflow,
                                      enabledAtStop: enabledAtStop,
-                                     authenticatedCompleteSequence: trace.authenticatedCompleteSequence)
+                                     authenticatedCompleteSequence: trace.authenticatedCompleteSequence,
+                                     registrationHealthyAtStop: registrationHealthyAtStop,
+                                     registrationRetired: registrationRetired)
     }
 }
 
@@ -2169,9 +2220,9 @@ final class MacStage {
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID,
                   inputIsIdle() else { return .stageChanged }
             // Install the passive probe before the final hit and idle checks.
-            // It is optional for ordinary drag behavior, but a failed probe
-            // must never be interpreted as evidence that events were lost.
-            let probe = DragMouseProbe(ownPID: ownPID)
+            // Require registration evidence for this synthetic drag. AX-only
+            // observation remains on its existing path.
+            let probe = DragMouseProbe(ownPID: ownPID, requireRegistration: true)
             let probeStatus = DispatchQueue.main.sync { probe.start() }
             lastDragProbeClean = false
             lastDragInputBoundary = nil
@@ -2185,7 +2236,8 @@ final class MacStage {
                     lastDragInputBoundary = ProcessInfo.processInfo.systemUptime
                     let summary = DispatchQueue.main.sync { probe.stop() }
                     lastDragProbeClean = dragSubmitted && probe.veto.isClean && summary.enabledAtStop &&
-                        summary.authenticatedCompleteSequence &&
+                        summary.authenticatedCompleteSequence && summary.registrationHealthyAtStop &&
+                        summary.registrationRetired &&
                         summary.untaggedCount == 0 && summary.disabledCount == 0 && summary.overflow == 0
                     log("Drag receipt group=\(ids.sorted()) status=active submitted=\(dragSubmitted) " +
                         "restorationObserverClean=\(lastDragProbeClean) " + summary.diagnostics)
@@ -2210,8 +2262,12 @@ final class MacStage {
                 guard let location = CGEvent(source: nil)?.location,
                       abs(location.x - edge.x) <= 2, abs(location.y - edge.y) <= 2 else { return .inputBusy }
             }
-            guard probeStatus == "active", probe.veto.isClean, canContinue(),
-                  noInputSince(preparationStarted) else { return .cancelled }
+            guard probeStatus == "active",
+                  DispatchQueue.main.sync(execute: { probe.registrationCheckpoint() }) else {
+                log("Drag refused: registration checkpoint unavailable")
+                return .cancelled
+            }
+            guard probe.veto.isClean, canContinue(), noInputSince(preparationStarted) else { return .cancelled }
             let result = dragThumbnail(ids, from: target, to: destination,
                                        receiptTag: probe.tag, veto: probe.veto,
                                        inputBoundary: preparationStarted, log: log)
