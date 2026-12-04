@@ -31,7 +31,7 @@ case "$1" in
     enable)
         [[ ! -e "$state" && ! -L "$state" ]] || fail "preserve existing state; use restore"
         [[ -f /tmp/sg15bav3.sh && ! -L /tmp/sg15bav3.sh ]] || fail "runtime helper missing"
-        [[ "$(git hash-object /tmp/sg15bav3.sh)" == ca6adecf5433d6e8e0408db4445ee097891badef ]] || fail "runtime helper pin"
+        [[ "$(git hash-object /tmp/sg15bav3.sh)" == 618c1de8e356de62034e854176fb68cedc2dac44 ]] || fail "runtime helper pin"
         /bin/bash /tmp/sg15bav3.sh verify || fail "protected/unconsumed verification"
         prior="$HOME/sg15bav2-scrollbar-runtime/original"
         [[ -f "$prior" && ! -L "$prior" && "$(cat "$prior")" == absent ]] || fail "prior cleanup record mismatch"
