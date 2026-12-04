@@ -365,15 +365,17 @@ method_records() {
     awk '
     /^[[:space:]]*name[[:space:]]/ {
         active=($NF=="retrieveStagesWithReply:")
+        typed=0
         if(active){hits++;print "METHOD_NAME " NR ": " $0}
         next
     }
-    active && /^[[:space:]]*types[[:space:]]/ {print "METHOD_TYPES " NR ": " $0;next}
-    active && /^[[:space:]]*imp[[:space:]]/ {
+    active && !typed && /^[[:space:]]*types[[:space:]]/ {typed=1;print "METHOD_TYPES " NR ": " $0;next}
+    active && typed && /^[[:space:]]*imp[[:space:]]/ {
         print "METHOD_IMP " NR ": " $0
         for(i=2;i<=NF;i++)if($i ~ /^0x[0-9a-fA-F]+$/){print "IMP_CANDIDATE " $i;break}
-        active=0
+        active=0;typed=0;next
     }
+    {active=0;typed=0}
     END{printf "METHOD_RECORDS hits=%d inputLines=%d\n",hits+0,NR}'
 }
 testout="$(printf '%s\n' 'name 0x111 retrieveStagesWithReply:' 'types 0x222 v24@0:8@?16' 'imp 0x100012340' 'name 0x333 other:' 'imp 0x100098760' | method_records)" || fail "method filter selftest"
@@ -391,7 +393,7 @@ cat "$scratch/method.log"
 # No guessed address or automatic scan of other selectors.
 addrs="$(awk '/^IMP_CANDIDATE / && $2 !~ /^0x0+$/ && !seen[$2]++ {print $2}' "$scratch/method.log")"
 n="$(printf '%s\n' "$addrs" | awk 'NF{n++}END{print n+0}')"
-if [[ "$n" == 1 ]]; then
+if [[ "$n" == 1 && "$(grep -c '^METHOD_NAME ' "$scratch/method.log")" == 1 ]]; then
     # Independently obtain executable section start/size from the same ARM64e
     # image, and verify that the entire requested 64-instruction range fits.
     if "$otool" -arch "$arch" -l "$target" 2>"$scratch/sections.errors.log" | awk '
