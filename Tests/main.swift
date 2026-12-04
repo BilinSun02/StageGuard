@@ -1325,6 +1325,27 @@ check(!spatialExact.spatiallyConsistent(with: spatialPosts, tolerance: .infinity
 func preparedPayloads(_ points: [Double], y: Double = 20) -> [DragSubmissionTrace.Payload] {
     points.enumerated().map { .init(type: exactReceiptTypes[$0.offset], x: $0.element, y: y) }
 }
+// Transaction-bound receipt evidence does not authorize another recovery.
+let receiptTransaction = UUID()
+let receiptAuthorization = DragReceiptAuthorization(transactionID: receiptTransaction, inputBoundary: 10)
+check(receiptAuthorization.boundary(for: receiptTransaction, postedAt: 11) == 10,
+      "RG07 matching transaction retains earlier input boundary")
+check(receiptAuthorization.boundary(for: receiptTransaction, postedAt: 10) == 10,
+      "RG07 equal boundary valid")
+check(receiptAuthorization.boundary(for: UUID(), postedAt: 11) == nil,
+      "RG07 different transaction refused")
+check(receiptAuthorization.boundary(for: nil, postedAt: 11) == nil,
+      "RG07 missing transaction refused")
+check(receiptAuthorization.boundary(for: receiptTransaction, postedAt: 9) == nil,
+      "RG07 posted time preceding boundary refused")
+check(receiptAuthorization.boundary(for: receiptTransaction, postedAt: .nan) == nil,
+      "RG07 nonfinite posted time refused")
+check(DragReceiptAuthorization(transactionID: receiptTransaction, inputBoundary: -.infinity)
+    .boundary(for: receiptTransaction, postedAt: 11) == nil,
+      "RG07 nonfinite boundary refused")
+check(DragReceiptAuthorization(transactionID: receiptTransaction, inputBoundary: -1)
+    .boundary(for: receiptTransaction, postedAt: 11) == nil,
+      "RG07 negative boundary refused")
 let preparedPlan = preparedPayloads(pathPoints)
 check(PreparedDragPathPolicy.admits(planned: preparedPlan, actual: preparedPlan),
       "RG06 exact prepared path admissible")

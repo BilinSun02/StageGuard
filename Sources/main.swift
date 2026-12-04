@@ -71,6 +71,7 @@ struct StageEvidenceCheckpoint {
 }
 
 struct Transaction {
+    let id = UUID()
     let previous: Snapshot
     let pending: Set<WindowID>
     let started: Snapshot
@@ -114,7 +115,11 @@ final class Engine {
     private var stripAvailability = StripAvailabilityGuard()
     private var baseline: Snapshot?
     private var baselineReading: Reading?
-    private var transaction: Transaction?
+    private var transaction: Transaction? {
+        didSet {
+            if oldValue?.id != transaction?.id { mac.clearDragReceiptAuthorization() }
+        }
+    }
     private var emptyStripTransition: PendingEmptyStripTransition?
     private var stageEvidenceBaseline: StageEvidenceCheckpoint?
     private var stageEvidenceSettle = StageEvidenceSettleGate()
@@ -799,7 +804,8 @@ final class Engine {
                                              drag: mode.usesDrag,
                                              afterReveal: attempt == .afterReveal, revealedAt: tx.revealedAt,
                                              inputBoundary: inputBoundary,
-                                             restorationContext: tx.dragRestoration, log: log.write)
+                                             restorationContext: tx.dragRestoration, dragTransactionID: tx.id,
+                                             log: log.write)
                     let returnedAt = ProcessInfo.processInfo.systemUptime
                     log.write("\(mode.isDragDiagnostic ? "Drag diagnostic" : "\(mode.gestureName) fallback") group=\(tx.pending.sorted()) result=\(result.rawValue) attempt=\(attempt.rawValue)")
                     tx.fallbackReason = result.rawValue
@@ -911,7 +917,7 @@ final class Engine {
                           "scope=\(scope.plan.group.sorted()) missingFromScope=\(scope.missing.sorted()) " +
                           "partialMembership=\(scope.isPartial)")
                 restorationResult = mac.restoreAfterDrag(context, current: reading, postedAt: postedAt,
-                                                         viaAX: viaAX, preserving: preserving,
+                                                         viaAX: viaAX, dragTransactionID: tx.id, preserving: preserving,
                                                          absoluteDeadline: absoluteDeadline, log: log.write)
                 guard let refreshed = mac.read() else {
                     if let result = restorationResult {
@@ -936,7 +942,7 @@ final class Engine {
                 // Do not claim settled success if the final outcome reading
                 // contradicts the verifier, or continue recovery from stale data.
                 if let result = restorationResult, !result.restoredWindows.isEmpty || result.focusRestored {
-                    if !mac.finalRestorationStillMatches(context, result: result, reading: refreshed, postedAt: postedAt, viaAX: viaAX, preserving: preserving, absoluteDeadline: absoluteDeadline) {
+                    if !mac.finalRestorationStillMatches(context, result: result, reading: refreshed, postedAt: postedAt, viaAX: viaAX, dragTransactionID: tx.id, preserving: preserving, absoluteDeadline: absoluteDeadline) {
                         log.write("Drag restoration provisional group=\(scope.plan.group.sorted()) \(result.diagnostics.replacingOccurrences(of: " complete=", with: " scopeComplete="))")
                         log.write("Drag restoration terminal reason=finalReadbackChanged complete=false \(refreshed.diagnostics)")
                         restorationResult = nil

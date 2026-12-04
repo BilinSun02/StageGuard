@@ -1128,6 +1128,21 @@ struct DragSubmissionTrace {
 // must be exactly the already-verified hit/drop coordinates; intermediate
 // coordinate normalization is limited to one point per axis. Distinct
 // same-type receipt match regions must not overlap. No event posting here.
+// A clean receipt belongs to one engine transaction only. The boundary is
+// captured before observer teardown; do not substitute a later postedAt
+// time or let a later transaction inherit earlier receipt evidence.
+struct DragReceiptAuthorization {
+    let transactionID: UUID
+    let inputBoundary: TimeInterval
+
+    func boundary(for transactionID: UUID?, postedAt: TimeInterval) -> TimeInterval? {
+        guard transactionID == self.transactionID,
+              inputBoundary.isFinite, inputBoundary >= 0,
+              postedAt.isFinite, postedAt >= inputBoundary else { return nil }
+        return inputBoundary
+    }
+}
+
 enum PreparedDragPathPolicy {
     typealias Payload = DragSubmissionTrace.Payload
 

@@ -662,8 +662,13 @@ final class MacStage {
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     // Accessed only by the engine's serial queue.
     private var dragNumbers = DragEventNumberAllocator()
-    private var lastDragProbeClean = false
-    private var lastDragInputBoundary: TimeInterval?
+    private var dragReceiptAuthorization: DragReceiptAuthorization?
+
+    // Engine queue only; a replaced or terminated transaction cannot carry
+    // authorization into a later recovery attempt.
+    func clearDragReceiptAuthorization() {
+        dragReceiptAuthorization = nil
+    }
     // Engine queue only; the closure consults an independent generation.
     var canContinue: () -> Bool = { false }
     var reportPolicyRefusal: (String) -> Void = { _ in }
@@ -754,11 +759,14 @@ final class MacStage {
         return canContinue() && observer.veto.isClean && noInputSince(since)
     }
 
-    private func restorationInputSafe(_ postedAt: TimeInterval, viaAX: Bool) -> Bool {
+    private func restorationInputSafe(_ postedAt: TimeInterval, viaAX: Bool,
+                                      dragTransactionID: UUID?) -> Bool {
         guard canContinue(), inputIsIdle() else { return false }
         if viaAX { return axObservationSafe() }
-        guard lastDragProbeClean, let boundary = lastDragInputBoundary else { return false }
-        return noInputSince(min(boundary, postedAt)) && canContinue()
+        guard let boundary = dragReceiptAuthorization?.boundary(for: dragTransactionID, postedAt: postedAt) else {
+            return false
+        }
+        return noInputSince(boundary) && canContinue()
     }
 
     // Let the activation click settle, but never accept new input after arming.
@@ -1780,6 +1788,7 @@ final class MacStage {
     // since-post checks prevent delayed restoration from overriding the user.
     func restoreAfterDrag(_ context: DragRestorationContext, current: Reading,
                           postedAt: TimeInterval, viaAX: Bool = false,
+                          dragTransactionID: UUID? = nil,
                           preserving: DragRestorationContext? = nil,
                           absoluteDeadline: TimeInterval = .infinity,
                           log: (String) -> Void) -> DragRestorationResult {
@@ -1787,8 +1796,9 @@ final class MacStage {
         let failedAll = plan.group
         let foregroundPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let now = ProcessInfo.processInfo.systemUptime
-        let inputSafe = restorationInputSafe(postedAt, viaAX: viaAX)
-        let observerSafe = viaAX ? axObservationSafe() : lastDragProbeClean
+        let inputSafe = restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID)
+        let observerSafe = viaAX ? axObservationSafe() :
+            dragReceiptAuthorization?.boundary(for: dragTransactionID, postedAt: postedAt) != nil
         let policySafe = DragRestorationPolicy.canRestore(plan, current: current.snapshot,
                   foregroundPID: foregroundPID, now: now, postedAt: postedAt,
                   maxAge: 3, inputIdle: inputSafe && observerSafe)
@@ -1817,7 +1827,7 @@ final class MacStage {
 
         guard contextMatches(context, reading: fresh, sourcesVisible: true),
               preservedGeometryMatches(preserving, reading: fresh),
-              restorationInputSafe(postedAt, viaAX: viaAX) else {
+              restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID) else {
             return DragRestorationResult(restoredWindows: [], failedWindows: failedAll,
                                          focusRestored: false, reason: "identityOrInputChanged")
         }
@@ -1833,7 +1843,7 @@ final class MacStage {
         // Fresh identity/Space/membership check before each write, then check
         // input and the independent cancellation generation again after AX reads.
         func mutationSafe(target: WindowGeometry, element: AXUIElement) -> Bool {
-            guard canContinue(), restorationInputSafe(postedAt, viaAX: viaAX),
+            guard canContinue(), restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID),
                   stageManagerEnabled(), displayCount() == 1,
                   let latest = read(), latest.snapshot == current.snapshot,
                   preservedGeometryMatches(preserving, reading: latest),
@@ -1852,7 +1862,7 @@ final class MacStage {
                   stageWindow(for: exact, pid: target.pid, among: latest.windows)?.id == target.id,
                   allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)),
                   spaces.current() == plan.space,
-                  restorationInputSafe(postedAt, viaAX: viaAX),
+                  restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID),
                   ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
                   canContinue() else { return false }
             return true
@@ -1870,7 +1880,7 @@ final class MacStage {
                   let before = axFrame(element),
                   before.approximatelyMatches(WindowFrame(currentWindow.frame), tolerance: 2),
                   isSettable(element, "AXPosition"), isSettable(element, "AXSize"),
-                  spaces.current() == plan.space, restorationInputSafe(postedAt, viaAX: viaAX),
+                  spaces.current() == plan.space, restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID),
                   ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline) else {
                 failed.insert(id)
                 windowDetails[id] = "identityOrSafetyPreflightFailed"
@@ -1893,7 +1903,7 @@ final class MacStage {
             }
             if succeeded && (abs(before.width - original.frame.width) > 2
                              || abs(before.height - original.frame.height) > 2) {
-                guard restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
+                guard restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID), spaces.current() == plan.space,
                       ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline) else {
                     succeeded = false
                     detail += " sizeSafetyCheckFailed"
@@ -1962,7 +1972,7 @@ final class MacStage {
         var focusReason = "focusPreflightRefused"
         let currentForeground = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if allowedPIDs.contains(Int32(currentForeground ?? -1)),
-           restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
+           restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID), spaces.current() == plan.space,
            ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
            let destinationAXFrame = axFrame(context.destinationElement),
            destinationAXFrame.approximatelyMatches(plan.destination.frame, tolerance: 2),
@@ -1977,13 +1987,13 @@ final class MacStage {
             }
             let activation = admittedMutation { destinationApp.activate(options: [.activateIgnoringOtherApps]) }
             let activationDetail = activation.map { "activated=\($0)" } ?? "activationPolicyRefused"
-            if restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
+            if restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID), spaces.current() == plan.space,
                ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
                let beforeRaise = read(), beforeRaise.snapshot == current.snapshot,
                let destinationBeforeRaise = beforeRaise.windows.first(where: { $0.id == plan.destination.id }),
                Int32(destinationBeforeRaise.pid) == plan.destination.pid,
                WindowFrame(destinationBeforeRaise.frame).approximatelyMatches(plan.destination.frame, tolerance: 2),
-               restorationInputSafe(postedAt, viaAX: viaAX), spaces.current() == plan.space,
+               restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID), spaces.current() == plan.space,
                ProcessInfo.processInfo.systemUptime <= min(postedAt + 3, absoluteDeadline),
                allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)) {
                 guard mutationSafe(target: plan.destination, element: context.destinationElement) else {
@@ -2024,7 +2034,7 @@ final class MacStage {
         AXUIElementSetMessagingTimeout(appElement, 0.20)
         func safeNow() -> Bool {
             stageManagerEnabled() && displayCount() == 1 &&
-                spaces.current() == plan.space && restorationInputSafe(postedAt, viaAX: viaAX) &&
+                spaces.current() == plan.space && restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID) &&
                 allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1))
         }
         while verifier.status == .waiting {
@@ -2089,6 +2099,7 @@ final class MacStage {
     func finalRestorationStillMatches(_ context: DragRestorationContext,
                                       result: DragRestorationResult, reading: Reading,
                                       postedAt: TimeInterval, viaAX: Bool = false,
+                                      dragTransactionID: UUID? = nil,
                                       preserving: DragRestorationContext? = nil,
                                       absoluteDeadline: TimeInterval = .infinity) -> Bool {
         let plan = context.plan
@@ -2096,7 +2107,7 @@ final class MacStage {
         func safe() -> Bool {
             ProcessInfo.processInfo.systemUptime <= absoluteDeadline &&
                 stageManagerEnabled() && displayCount() == 1 &&
-                spaces.current() == plan.space && restorationInputSafe(postedAt, viaAX: viaAX) &&
+                spaces.current() == plan.space && restorationInputSafe(postedAt, viaAX: viaAX, dragTransactionID: dragTransactionID) &&
                 allowedPIDs.contains(Int32(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1))
         }
         guard safe(), reading.snapshot.space == plan.space,
@@ -2174,7 +2185,9 @@ final class MacStage {
                  drag: Bool, afterReveal: Bool = false,
                  revealedAt: TimeInterval? = nil, inputBoundary: TimeInterval? = nil,
                  restorationContext: DragRestorationContext? = nil,
+                 dragTransactionID: UUID? = nil,
                  log: (String) -> Void) -> StripClickResult {
+        clearDragReceiptAuthorization()
         let preparationStarted = inputBoundary ?? ProcessInfo.processInfo.systemUptime
         guard canContinue(), noInputSince(preparationStarted) else { return .cancelled }
         guard CGPreflightPostEventAccess() else { return .permissionRequired }
@@ -2216,6 +2229,7 @@ final class MacStage {
         guard spaces.current() == expected.space,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == foregroundPID else { return .stageChanged }
         if drag {
+            guard let dragTransactionID else { return .cancelled }
             // The app-specific hit test can see an AX element that is covered.
             // For a drag, also require the actual system-wide hit to be that
             // exact button. Never begin a drag on an application window.
@@ -2239,8 +2253,6 @@ final class MacStage {
             // observation remains on its existing path.
             let probe = DragMouseProbe(ownPID: ownPID, requireRegistration: true)
             let probeStatus = DispatchQueue.main.sync { probe.start() }
-            lastDragProbeClean = false
-            lastDragInputBoundary = nil
             var dragSubmitted = false
             var submission = DragSubmissionTrace()
             defer {
@@ -2249,18 +2261,22 @@ final class MacStage {
                     if dragSubmitted { Thread.sleep(forTimeInterval: 0.25) }
                     // Include teardown/logging/return time in the event-age
                     // check; do not leave an unobserved gap before postedAt.
-                    lastDragInputBoundary = ProcessInfo.processInfo.systemUptime
+                    let inputBoundary = ProcessInfo.processInfo.systemUptime
                     let completedSubmission = submission
                     let summary = DispatchQueue.main.sync { probe.stop(submission: completedSubmission) }
-                    lastDragProbeClean = dragSubmitted && probe.veto.isClean && summary.enabledAtStop &&
+                    let receiptClean = dragSubmitted && canContinue() && probe.veto.isClean && summary.enabledAtStop &&
                         summary.authenticatedCompleteSequence && summary.registrationHealthyAtStop &&
                         summary.registrationRetired && summary.submissionTemporallyConsistent &&
                         summary.submissionSpatiallyConsistent &&
                         summary.untaggedCount == 0 && summary.disabledCount == 0 && summary.overflow == 0
+                    if receiptClean {
+                        dragReceiptAuthorization = DragReceiptAuthorization(transactionID: dragTransactionID,
+                                                                            inputBoundary: inputBoundary)
+                    }
                     log("Drag receipt group=\(ids.sorted()) status=active submitted=\(dragSubmitted) " +
-                        "restorationObserverClean=\(lastDragProbeClean) " + summary.diagnostics)
+                        "transactionID=\(dragTransactionID) restorationObserverClean=\(receiptClean) " + summary.diagnostics)
                 } else {
-                    lastDragProbeClean = false
+                    clearDragReceiptAuthorization()
                     log("Drag receipt group=\(ids.sorted()) status=\(probeStatus) submitted=\(dragSubmitted) restorationObserverClean=false")
                 }
             }
