@@ -375,7 +375,7 @@ awk '/^[0-9]+: / && tolower($0) ~ /storage|persist|serial|metadata|dictionary|co
 # No guessed storage path is opened or enumerated.
 if /usr/bin/strings -a "$target" 2>"$scratch/strings.errors.log" | awk '
     {l=tolower($0)}
-    l ~ /windowset|userwindowset|persistentstate|persistedstate|statecache|statefile|statestore|windowmanager[.](plist|json)|application support|library\\/preferences|library\\/caches|[.]sqlite|[.]plist|[.]json/ {
+    l ~ /windowset|userwindowset|persistentstate|persistedstate|statecache|statefile|statestore|windowmanager[.](plist|json)|application support|library\/preferences|library\/caches|[.]sqlite|[.]plist|[.]json/ {
       n++;if(n<=100)printf "%d: %s\n",NR,substr($0,1,1000)
     }
     END{printf "STRING_COUNTS hits=%d inputLines=%d\n",n+0,NR}
