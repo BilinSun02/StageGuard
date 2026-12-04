@@ -1124,6 +1124,44 @@ struct DragSubmissionTrace {
     }
 }
 
+// Validate the prepared objects before mutation admission. The endpoints
+// must be exactly the already-verified hit/drop coordinates; intermediate
+// coordinate normalization is limited to one point per axis. Distinct
+// same-type receipt match regions must not overlap. No event posting here.
+enum PreparedDragPathPolicy {
+    typealias Payload = DragSubmissionTrace.Payload
+
+    static func separated(_ payloads: [Payload], tolerance: Double) -> Bool {
+        guard tolerance.isFinite, tolerance >= 0, (2 * tolerance).isFinite,
+              payloads.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return false }
+        for i in payloads.indices {
+            for j in payloads.indices where j > i && payloads[i].type == payloads[j].type {
+                let dx = abs(payloads[i].x - payloads[j].x)
+                let dy = abs(payloads[i].y - payloads[j].y)
+                guard dx.isFinite, dy.isFinite,
+                      dx > 2 * tolerance || dy > 2 * tolerance else { return false }
+            }
+        }
+        return true
+    }
+
+    static func admits(planned: [Payload], actual: [Payload]) -> Bool {
+        let expected = [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [UInt32(2)]
+        guard planned.map(\.type) == expected, actual.map(\.type) == expected,
+              separated(planned, tolerance: 2), separated(actual, tolerance: 2),
+              let first = planned.first, let last = planned.last,
+              last.x - first.x >= 80 else { return false }
+        for (index, pair) in zip(planned, actual).enumerated() {
+            let tolerance: Double = index == 0 || index == 13 ? 0 : 1
+            guard abs(pair.0.x - pair.1.x) <= tolerance,
+                  abs(pair.0.y - pair.1.y) <= tolerance else { return false }
+        }
+        // The final drag and normal release must use the same endpoint.
+        return planned[12].x == planned[13].x && planned[12].y == planned[13].y &&
+            actual[12].x == actual[13].x && actual[12].y == actual[13].y
+    }
+}
+
 // Bounded input-activity evidence. Retain full metadata only for tagged left-drag events;
 // untagged mouse, keyboard and scroll activity contributes counters only.
 struct DragReceiptTrace {
@@ -1249,15 +1287,7 @@ struct DragReceiptTrace {
                   abs(expected.x - received.x) <= tolerance,
                   abs(expected.y - received.y) <= tolerance else { return false }
         }
-        for i in payloads.indices {
-            for j in payloads.indices where j > i && payloads[i].type == payloads[j].type {
-                let dx = abs(payloads[i].x - payloads[j].x)
-                let dy = abs(payloads[i].y - payloads[j].y)
-                guard dx.isFinite, dy.isFinite,
-                      dx > 2 * tolerance || dy > 2 * tolerance else { return false }
-            }
-        }
-        return true
+        return PreparedDragPathPolicy.separated(payloads, tolerance: tolerance)
     }
 
     var diagnostics: String {

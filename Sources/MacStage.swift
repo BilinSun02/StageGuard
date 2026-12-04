@@ -2328,6 +2328,13 @@ final class MacStage {
         // Allocate the whole sequence before pressing the button. A short
         // uninterrupted gesture avoids leaving a synthetic button held while
         // waiting on AX or a later timer tick.
+        let payload: (CGEvent) -> DragSubmissionTrace.Payload = { event in
+            let point = event.location
+            return .init(type: event.type.rawValue, x: Double(point.x), y: Double(point.y))
+        }
+        var planned: [DragSubmissionTrace.Payload] = [
+            .init(type: CGEventType.leftMouseDown.rawValue, x: Double(start.x), y: Double(start.y))
+        ]
         var events: [CGEvent] = [down]
         for i in 1...12 {
             let f = CGFloat(i) / 12
@@ -2335,8 +2342,11 @@ final class MacStage {
                                 y: start.y + (end.y - start.y) * f)
             guard let event = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged,
                                       mouseCursorPosition: point, mouseButton: .left) else { return .eventUnavailable }
+            planned.append(.init(type: CGEventType.leftMouseDragged.rawValue,
+                                 x: Double(point.x), y: Double(point.y)))
             events.append(event)
         }
+        planned.append(.init(type: CGEventType.leftMouseUp.rawValue, x: Double(end.x), y: Double(end.y)))
         events.append(up)
         guard inputIsIdle() else { return .inputBusy }
         for event in events {
@@ -2366,6 +2376,12 @@ final class MacStage {
             log(plan + " result=eventNumberMismatch")
             return .eventUnavailable
         }
+        let actual = events.map(payload)
+        guard PreparedDragPathPolicy.admits(planned: planned, actual: actual),
+              events.allSatisfy({ $0.flags.isEmpty && $0.getIntegerValueField(.mouseEventClickState) == 1 }) else {
+            log(plan + " result=preparedPathOrFlagsMismatch noInputPosted=true")
+            return .eventUnavailable
+        }
         // Avoid diagnostic I/O between the final idle check and mouse-down.
         guard inputIsIdle() else {
             log(plan + " result=inputBusy")
@@ -2376,10 +2392,6 @@ final class MacStage {
         // intended spacing unchanged to isolate the posting location.
         let now = { ProcessInfo.processInfo.systemUptime }
         let timestamp: (CGEvent) -> UInt64 = { $0.timestamp }
-        let payload: (CGEvent) -> DragSubmissionTrace.Payload = { event in
-            let point = event.location
-            return .init(type: event.type.rawValue, x: Double(point.x), y: Double(point.y))
-        }
         let post: (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }
         guard canContinue(), veto.isClean, inputIsIdle(), noInputSince(inputBoundary) else { return .cancelled }
         let startedAt = now()
@@ -2415,8 +2427,11 @@ final class MacStage {
                 interrupted = true
                 return .cancelled
             }
+            // Retain the submitted point before the post call; local event
+            // readback after posting is not a reliable record of that point.
+            let submittedPoint = event.location
             trace.submit(event, now: now, timestamp: timestamp, payload: payload, post: post)
-            lastPoint = event.location
+            lastPoint = submittedPoint
             submittedTypes.append(event.type.rawValue)
         }
         if !canContinue() || !veto.isClean {

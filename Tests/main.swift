@@ -1320,6 +1320,48 @@ check(!spatialReceipts(points: invalidPoint).spatiallyConsistent(with: spatialPo
 check(!spatialExact.spatiallyConsistent(with: spatialPosts, tolerance: .infinity) &&
       !spatialExact.spatiallyConsistent(with: spatialPosts, tolerance: -1),
       "invalid coordinate tolerance refused")
+
+// Pre-admission gate: validate the actual prepared path before any posting.
+func preparedPayloads(_ points: [Double], y: Double = 20) -> [DragSubmissionTrace.Payload] {
+    points.enumerated().map { .init(type: exactReceiptTypes[$0.offset], x: $0.element, y: y) }
+}
+let preparedPlan = preparedPayloads(pathPoints)
+check(PreparedDragPathPolicy.admits(planned: preparedPlan, actual: preparedPlan),
+      "RG06 exact prepared path admissible")
+var intermediateRounding = pathPoints
+intermediateRounding[5] += 1
+check(PreparedDragPathPolicy.admits(planned: preparedPlan, actual: preparedPayloads(intermediateRounding)),
+      "RG06 bounded intermediate normalization admissible")
+intermediateRounding[5] += 0.001
+check(!PreparedDragPathPolicy.admits(planned: preparedPlan, actual: preparedPayloads(intermediateRounding)),
+      "RG06 excessive intermediate normalization refused")
+var movedPress = pathPoints
+movedPress[0] += 0.01
+check(!PreparedDragPathPolicy.admits(planned: preparedPlan, actual: preparedPayloads(movedPress)),
+      "RG06 changed exact press coordinate refused")
+var movedRelease = pathPoints
+movedRelease[13] += 0.01
+check(!PreparedDragPathPolicy.admits(planned: preparedPlan, actual: preparedPayloads(movedRelease)),
+      "RG06 changed exact release coordinate refused")
+var movedLastDrag = pathPoints
+movedLastDrag[12] -= 0.5
+check(!PreparedDragPathPolicy.admits(planned: preparedPlan, actual: preparedPayloads(movedLastDrag)),
+      "RG06 final drag and release mismatch refused")
+check(!PreparedDragPathPolicy.admits(planned: preparedPlan, actual: preparedPayloads(repeatedPoint)),
+      "RG06 duplicate prepared intermediate point refused")
+check(!PreparedDragPathPolicy.admits(planned: preparedPlan, actual: preparedPayloads(invalidPoint)),
+      "RG06 nonfinite prepared coordinate refused")
+check(!PreparedDragPathPolicy.admits(planned: preparedPlan, actual: Array(preparedPlan.dropLast())),
+      "RG06 incomplete prepared sequence refused")
+var wrongPreparedType = preparedPlan
+wrongPreparedType[5] = .init(type: 2, x: pathPoints[5], y: 20)
+check(!PreparedDragPathPolicy.admits(planned: preparedPlan, actual: wrongPreparedType),
+      "RG06 wrong prepared event type refused")
+let shortPath = preparedPayloads((0...12).map { Double($0) * 6 } + [72])
+check(!PreparedDragPathPolicy.admits(planned: shortPath, actual: shortPath),
+      "RG06 insufficient horizontal displacement refused")
+check(!PreparedDragPathPolicy.admits(planned: preparedPayloads(overlappingPoints), actual: preparedPayloads(overlappingPoints)),
+      "RG06 ambiguous planned path refused")
 var duplicateUpReceipt = DragReceiptTrace(tag: 54321, ownPID: 42)
 let duplicateUpSequence = [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [UInt32(2), UInt32(2)]
 for (index, type) in duplicateUpSequence.enumerated() {
