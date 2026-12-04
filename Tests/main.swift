@@ -1258,6 +1258,68 @@ check(!timingReceipt.temporallyConsistent(with: trace, drainDuration: .nan, clos
       "invalid drain duration refused")
 check(!timingReceipt.temporallyConsistent(with: trace, drainDuration: 0.25, closedAt: .infinity),
       "invalid close clock refused")
+
+// The simulated path contains separated points for the twelve identical
+// drag event types, with the final drag and release at the same location.
+func spatialSubmission(points: [Double], capture: Bool = true,
+                       wrongTypeIndex: Int? = nil) -> DragSubmissionTrace {
+    var result = DragSubmissionTrace()
+    for index in points.indices {
+        let capturePayload: ((Int) -> DragSubmissionTrace.Payload)? = capture ? { i in
+            .init(type: i == wrongTypeIndex ? 1 : exactReceiptTypes[i], x: points[i], y: 20)
+        } : nil
+        result.submit(index, now: { Double(index + 1) }, timestamp: { _ in 0 },
+                      payload: capturePayload, post: { _ in })
+    }
+    return result
+}
+func spatialReceipts(points: [Double], y: Double = 20) -> DragReceiptTrace {
+    var result = DragReceiptTrace(tag: 17, ownPID: 42)
+    for index in points.indices {
+        result.observe(tag: 17, sourcePID: 42) {
+            .init(type: exactReceiptTypes[index], timestamp: UInt64(index), receivedAt: Double(index + 1),
+                  number: 7, x: points[index], y: y, flags: 0, clickState: 1, sourcePID: 42, targetPID: 99)
+        }
+    }
+    return result
+}
+let pathPoints = (0...12).map { Double($0) * 8 } + [96]
+let spatialPosts = spatialSubmission(points: pathPoints)
+let spatialExact = spatialReceipts(points: pathPoints)
+check(spatialExact.spatiallyConsistent(with: spatialPosts, tolerance: 2),
+      "exact submitted path correlates")
+check(spatialReceipts(points: pathPoints.map { $0 + 2 }, y: 18).spatiallyConsistent(with: spatialPosts, tolerance: 2),
+      "inclusive coordinate tolerance on both axes")
+var repeatedPoint = pathPoints
+repeatedPoint[6] = repeatedPoint[5]
+let repeatedPointReceipt = spatialReceipts(points: repeatedPoint)
+check(repeatedPointReceipt.authenticatedCompleteSequence &&
+      !repeatedPointReceipt.spatiallyConsistent(with: spatialPosts, tolerance: 2),
+      "duplicate intermediate coordinate cannot replace missing point")
+var swappedPoints = pathPoints
+swappedPoints.swapAt(5, 6)
+check(!spatialReceipts(points: swappedPoints).spatiallyConsistent(with: spatialPosts, tolerance: 2),
+      "swapped same-type drag points refused")
+var outsidePoint = pathPoints
+outsidePoint[6] += 2.001
+check(!spatialReceipts(points: outsidePoint).spatiallyConsistent(with: spatialPosts, tolerance: 2),
+      "out-of-tolerance point refused")
+var overlappingPoints = pathPoints
+overlappingPoints[6] = overlappingPoints[5] + 4
+check(!spatialReceipts(points: overlappingPoints).spatiallyConsistent(with: spatialSubmission(points: overlappingPoints), tolerance: 2),
+      "touching same-type tolerance boxes refused even when exact")
+check(!spatialExact.spatiallyConsistent(with: spatialSubmission(points: pathPoints, capture: false), tolerance: 2),
+      "missing submitted payload refused")
+check(!spatialExact.spatiallyConsistent(with: spatialSubmission(points: pathPoints, wrongTypeIndex: 5), tolerance: 2),
+      "submitted type mismatch refused")
+var invalidPoint = pathPoints
+invalidPoint[5] = .nan
+check(!spatialReceipts(points: invalidPoint).spatiallyConsistent(with: spatialPosts, tolerance: 2) &&
+      !spatialExact.spatiallyConsistent(with: spatialSubmission(points: invalidPoint), tolerance: 2),
+      "nonfinite receipt or submission coordinates refused")
+check(!spatialExact.spatiallyConsistent(with: spatialPosts, tolerance: .infinity) &&
+      !spatialExact.spatiallyConsistent(with: spatialPosts, tolerance: -1),
+      "invalid coordinate tolerance refused")
 var duplicateUpReceipt = DragReceiptTrace(tag: 54321, ownPID: 42)
 let duplicateUpSequence = [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [UInt32(2), UInt32(2)]
 for (index, type) in duplicateUpSequence.enumerated() {

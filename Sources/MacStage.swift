@@ -263,6 +263,7 @@ struct DragMouseProbeSummary {
     let registrationHealthyAtStop: Bool
     let registrationRetired: Bool
     let submissionTemporallyConsistent: Bool
+    let submissionSpatiallyConsistent: Bool
 }
 
 struct DragRestorationResult {
@@ -610,6 +611,11 @@ private final class DragMouseProbe {
         let submissionTemporallyConsistent = submission.map {
             trace.temporallyConsistent(with: $0, drainDuration: 0.25, closedAt: closedAt)
         } ?? false
+        // Two-point per-axis tolerance; planned horizontal spacing is at
+        // least 80/12 points, so intermediate match boxes cannot overlap.
+        let submissionSpatiallyConsistent = submission.map {
+            trace.spatiallyConsistent(with: $0, tolerance: 2)
+        } ?? false
         let enabledAtStop = tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
         let registrationHealthyAtStop = requireRegistration && registrationCheckpoint()
         var portInvalidated = false
@@ -634,7 +640,8 @@ private final class DragMouseProbe {
         let diagnostics = "observer=annotatedSession listenOnly=true enabledAtStop=\(enabledAtStop) " +
             "registrationRequired=\(requireRegistration) registrationID=\(String(describing: registrationID)) " +
             "registrationHealthyAtStop=\(registrationHealthyAtStop) registrationRetired=\(registrationRetired) " +
-            "submissionTemporallyConsistent=\(submissionTemporallyConsistent) receiptClosedAtUptime=\(closedAt) " +
+            "submissionTemporallyConsistent=\(submissionTemporallyConsistent) " +
+            "submissionSpatiallyConsistent=\(submissionSpatiallyConsistent) receiptClosedAtUptime=\(closedAt) " +
             trace.diagnostics
         return DragMouseProbeSummary(diagnostics: diagnostics, taggedCount: trace.samples.count,
                                      untaggedCount: trace.untaggedCount,
@@ -643,7 +650,8 @@ private final class DragMouseProbe {
                                      authenticatedCompleteSequence: trace.authenticatedCompleteSequence,
                                      registrationHealthyAtStop: registrationHealthyAtStop,
                                      registrationRetired: registrationRetired,
-                                     submissionTemporallyConsistent: submissionTemporallyConsistent)
+                                     submissionTemporallyConsistent: submissionTemporallyConsistent,
+                                     submissionSpatiallyConsistent: submissionSpatiallyConsistent)
     }
 }
 
@@ -2247,6 +2255,7 @@ final class MacStage {
                     lastDragProbeClean = dragSubmitted && probe.veto.isClean && summary.enabledAtStop &&
                         summary.authenticatedCompleteSequence && summary.registrationHealthyAtStop &&
                         summary.registrationRetired && summary.submissionTemporallyConsistent &&
+                        summary.submissionSpatiallyConsistent &&
                         summary.untaggedCount == 0 && summary.disabledCount == 0 && summary.overflow == 0
                     log("Drag receipt group=\(ids.sorted()) status=active submitted=\(dragSubmitted) " +
                         "restorationObserverClean=\(lastDragProbeClean) " + summary.diagnostics)
@@ -2367,6 +2376,10 @@ final class MacStage {
         // intended spacing unchanged to isolate the posting location.
         let now = { ProcessInfo.processInfo.systemUptime }
         let timestamp: (CGEvent) -> UInt64 = { $0.timestamp }
+        let payload: (CGEvent) -> DragSubmissionTrace.Payload = { event in
+            let point = event.location
+            return .init(type: event.type.rawValue, x: Double(point.x), y: Double(point.y))
+        }
         let post: (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }
         guard canContinue(), veto.isClean, inputIsIdle(), noInputSince(inputBoundary) else { return .cancelled }
         let startedAt = now()
@@ -2375,13 +2388,13 @@ final class MacStage {
         var interrupted = false
         guard let token = admitMutation(true) else { reportPolicyRefusal("gestureAdmission"); return .cancelled }
         guard beginPress(token) else { reportPolicyRefusal("gesturePress"); finishMutation(token, false); return .cancelled }
-        trace.submit(down, now: now, timestamp: timestamp, post: post)
+        trace.submit(down, now: now, timestamp: timestamp, payload: payload, post: post)
         // Always submit mouse-up before writing diagnostics. Submission does
         // not establish delivery or native Stage Manager grouping.
         defer {
             // Cleanup bypasses cancellation, but never jump to an unvisited drop point.
             if interrupted { up.location = lastPoint }
-            trace.submit(up, now: now, timestamp: timestamp, post: post)
+            trace.submit(up, now: now, timestamp: timestamp, payload: payload, post: post)
             finishMutation(token, true)
             submittedTypes.append(up.type.rawValue)
             let durationMs = (now() - startedAt) * 1000
@@ -2402,7 +2415,7 @@ final class MacStage {
                 interrupted = true
                 return .cancelled
             }
-            trace.submit(event, now: now, timestamp: timestamp, post: post)
+            trace.submit(event, now: now, timestamp: timestamp, payload: payload, post: post)
             lastPoint = event.location
             submittedTypes.append(event.type.rawValue)
         }

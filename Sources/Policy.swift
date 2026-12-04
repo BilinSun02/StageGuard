@@ -1084,11 +1084,18 @@ struct DragEventNumberAllocator {
 // Local submission telemetry only: the event object can be unchanged even
 // when WindowServer accepts, rewrites, or discards the submitted event.
 struct DragSubmissionTrace {
+    struct Payload {
+        let type: UInt32
+        let x: Double
+        let y: Double
+    }
+
     struct Sample {
         let beforeUptime: TimeInterval
         let afterUptime: TimeInterval
         let beforeTimestamp: UInt64
         let afterTimestamp: UInt64
+        let payload: Payload?
     }
 
     private(set) var samples: [Sample] = []
@@ -1096,13 +1103,16 @@ struct DragSubmissionTrace {
     init() { samples.reserveCapacity(14) }
 
     mutating func submit<Event>(_ event: Event, now: () -> TimeInterval,
-                                timestamp: (Event) -> UInt64, post: (Event) -> Void) {
+                                timestamp: (Event) -> UInt64,
+                                payload: ((Event) -> Payload)? = nil, post: (Event) -> Void) {
+        let submittedPayload = payload?(event)
         let beforeTimestamp = timestamp(event)
         let beforeUptime = now()
         post(event)
         let afterUptime = now()
         samples.append(Sample(beforeUptime: beforeUptime, afterUptime: afterUptime,
-                              beforeTimestamp: beforeTimestamp, afterTimestamp: timestamp(event)))
+                              beforeTimestamp: beforeTimestamp, afterTimestamp: timestamp(event),
+                              payload: submittedPayload))
     }
 
     var callDurationsMs: [Double] {
@@ -1217,6 +1227,35 @@ struct DragReceiptTrace {
                   receipt.receivedAt < until else { return false }
             previousPostEnd = attempt.afterUptime
             previousReceipt = receipt.receivedAt
+        }
+        return true
+    }
+
+    // A count and ordered event types cannot distinguish repeated drag
+    // receipts. Require each observed point to correspond to its own local
+    // submitted point. Refuse overlapping same-type tolerance boxes, so a
+    // single coordinate cannot satisfy two different intermediate attempts.
+    // This does not establish event-number/timestamp preservation, target
+    // delivery or native group membership.
+    func spatiallyConsistent(with submission: DragSubmissionTrace, tolerance: Double) -> Bool {
+        guard authenticatedCompleteSequence, submission.samples.count == samples.count,
+              tolerance.isFinite, tolerance >= 0, (2 * tolerance).isFinite else { return false }
+        let payloads = submission.samples.compactMap { $0.payload }
+        guard payloads.count == samples.count else { return false }
+        for (expected, received) in zip(payloads, samples) {
+            guard expected.type == received.type,
+                  expected.x.isFinite, expected.y.isFinite,
+                  received.x.isFinite, received.y.isFinite,
+                  abs(expected.x - received.x) <= tolerance,
+                  abs(expected.y - received.y) <= tolerance else { return false }
+        }
+        for i in payloads.indices {
+            for j in payloads.indices where j > i && payloads[i].type == payloads[j].type {
+                let dx = abs(payloads[i].x - payloads[j].x)
+                let dy = abs(payloads[i].y - payloads[j].y)
+                guard dx.isFinite, dy.isFinite,
+                      dx > 2 * tolerance || dy > 2 * tolerance else { return false }
+            }
         }
         return true
     }
