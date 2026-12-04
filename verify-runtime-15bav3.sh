@@ -333,13 +333,85 @@ case "$1" in
         [[ -x "$work/clearance" && ! -L "$work/clearance" && -f "$work/clearance.sha256" && ! -L "$work/clearance.sha256" ]] || fail "clearance sampler missing"
         [[ "$(shasum -a 256 "$work/clearance" | awk '{print $1}')" == "$(cat "$work/clearance.sha256")" ]] || fail "clearance sampler digest"
         "$work/clearance" || fail "prelaunch clearance refused; no runtime marker or arm created"
-        capture "$work/window-before.log"
-        grep -Eq '^frontmost=com[.]apple[.]Terminal pid=[0-9]+$' "$work/window-before.log" || fail "Terminal must be foreground before launch"
         check_paused
         check_buttons
         "$work/clearance" || fail "final clearance refused; no runtime marker or arm created"
         check_absent
         check_fresh
+        capture "$work/window-before.log"
+        grep -Eq '^frontmost=com[.]apple[.]Terminal pid=[0-9]+
+        (set -o noclobber; printf '%s\n' "$sampled_generation" >"$once/launch-generation")
+        echo "15BA V3 LAUNCH EPOCH $sampled_generation"
+        mkdir -m 700 "$arm"
+        trap disarm EXIT
+        echo "15BA LAUNCH ONCE: guarded stationary session-route fixture only; hands off throughout"
+        open -g -W "$app" &
+        opener=$!
+        start=$SECONDS
+        while kill -0 "$opener" 2>/dev/null; do
+            if (( SECONDS - start >= 45 )); then
+                show_log
+                fail "wait exceeded 45s; do not force terminate or relaunch; consult coordinator before permission cleanup"
+            fi
+            sleep 0.2
+        done
+        rc=0
+        wait "$opener" || rc=$?
+        echo "15BA OPEN WAIT EXIT $rc (not app exit code)"
+        disarm
+        trap - EXIT
+        [[ ! -e "$arm" && ! -L "$arm" ]] || fail "arm remains"
+        check_absent
+        allow_epoch_change=true
+        check_paused
+        allow_epoch_change=false
+        post_generation="$observed_generation"
+        [[ "$post_generation" -ge "$sampled_generation" ]] || fail "generation regressed after run"
+        check_identity
+        capture "$work/window-after.log"
+        if cmp -s "$work/window-before.log" "$work/window-after.log"; then
+            echo "15BA POSTEXIT SNAPSHOT MATCH: foreground and visible normal IDs only"
+        else
+            echo "15BA POSTEXIT SNAPSHOT DIFF: report, not membership evidence"
+            diff -u "$work/window-before.log" "$work/window-after.log" || true
+        fi
+        echo "15BA FRESH TRIAL LIFECYCLE BEGIN"
+        show_log
+        echo "15BA FRESH TRIAL LIFECYCLE END"
+        check_buttons
+        if [[ "$post_generation" == "$sampled_generation" ]]; then
+            echo "15BA V3 RUNTIME EPOCH MATCH $post_generation"
+        else
+            echo "15BA V3 RUNTIME EPOCH MISMATCH launch=$sampled_generation post=$post_generation; runtime evidence not clean"
+        fi
+        echo "15BA RUN RETURNED: process absent, protected identity/quiescence checked, buttons idle; scoped cleanup permitted; no relaunch"
+        ;;
+    final)
+        check_absent
+        [[ -d "$once" && ! -L "$once" && ! -e "$arm" && ! -L "$arm" && -f "$work/window-before.log" && ! -L "$work/window-before.log" ]] || fail "marker/arm/baseline mismatch"
+        [[ -f "$log" && ! -L "$log" && -f "$work/window-after.log" && ! -L "$work/window-after.log" ]] || fail "postexit evidence incomplete; preserve and report"
+        [[ -f "$once/launch-generation" && ! -L "$once/launch-generation" ]] || fail "launch epoch record absent"
+        launch_generation="$(cat "$once/launch-generation")"
+        [[ "$launch_generation" =~ ^[1-9][0-9]{0,8}$ && "$launch_generation" -ge 31 && "$sampled_generation" -ge "$launch_generation" ]] || fail "launch epoch record invalid"
+        check_buttons
+        capture "$work/window-final.log"
+        if cmp -s "$work/window-before.log" "$work/window-final.log"; then
+            echo "15BA FINAL SNAPSHOT MATCH: foreground and visible normal IDs only"
+        else
+            echo "15BA FINAL SNAPSHOT DIFF: report, not membership evidence"
+            diff -u "$work/window-before.log" "$work/window-final.log" || true
+        fi
+        echo "15BA PRESERVED CURRENT TRIAL LOG: readback only"
+        show_log
+        check_paused
+        echo "15BA V3 FINAL EPOCH launch=$launch_generation cleanup=$sampled_generation (cleanup epoch is not runtime evidence)"
+        echo "15BA FINAL READ-ONLY CHECK COMPLETE"
+        ;;
+    *) fail "expected verify, clearance, run im-on ax-on blank-point guarded-session, or final" ;;
+esac
+ "$work/window-before.log" || fail "Terminal must be foreground before launch"
+        check_paused
+        check_buttons
         mkdir -m 700 "$once"
         (set -o noclobber; printf '%s\n' "$sampled_generation" >"$once/launch-generation")
         echo "15BA V3 LAUNCH EPOCH $sampled_generation"
