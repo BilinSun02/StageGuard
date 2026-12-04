@@ -52,6 +52,13 @@ let payload: (CGEvent) -> DragSubmissionTrace.Payload = { event in
     let point = event.location
     return .init(type: event.type.rawValue, x: Double(point.x), y: Double(point.y))
 }
+let planned = zip(types, points).map { kind, point in
+    DragSubmissionTrace.Payload(type: kind.rawValue, x: Double(point.x), y: Double(point.y))
+}
+require(PreparedDragPathPolicy.admits(planned: planned, actual: events.map(payload)),
+        "RG06 native prepared path admissible")
+require(events.allSatisfy { $0.flags.isEmpty && $0.getIntegerValueField(.mouseEventClickState) == 1 },
+        "RG06 native prepared flags and click state")
 var submission = DragSubmissionTrace()
 var simulatedCalls = 0
 for (i, event) in events.enumerated() {
