@@ -1147,9 +1147,8 @@ struct DragReceiptTrace {
     }
 
     mutating func observe(tag observedTag: Int64, sourcePID: Int64, sample: () -> Sample) {
-        guard observedTag == tag else {
-            untaggedCount += 1
-            if sourcePID == ownPID { ownUntaggedCount += 1 }
+        guard observedTag == tag, sourcePID == ownPID else {
+            noteUnmatchedInput(sourcePID: sourcePID)
             return
         }
         guard samples.count < 64 else { overflow += 1; return }
@@ -1193,6 +1192,33 @@ struct DragReceiptTrace {
     var authenticatedCompleteSequence: Bool {
         tag > 0 && ownPID > 0 && completeSequence && untaggedCount == 0 &&
             samples.allSatisfy { $0.sourcePID == ownPID }
+    }
+
+    // Correlate observed receipt order against actual local call boundaries.
+    // A callback can run before post() returns; the lower bound is the start
+    // of the call, not its return. Close no sooner than the bounded drain.
+    // This is temporal consistency, not destination delivery or a proof that
+    // repeated drag payloads correspond one-for-one to distinct submissions.
+    func temporallyConsistent(with submission: DragSubmissionTrace,
+                              drainDuration: TimeInterval, closedAt: TimeInterval) -> Bool {
+        guard authenticatedCompleteSequence, submission.samples.count == samples.count,
+              drainDuration.isFinite, drainDuration > 0, closedAt.isFinite,
+              let last = submission.samples.last else { return false }
+        let until = last.afterUptime + drainDuration
+        guard until.isFinite, until > last.afterUptime, closedAt >= until else { return false }
+        var previousPostEnd: TimeInterval = 0
+        var previousReceipt: TimeInterval = 0
+        for (attempt, receipt) in zip(submission.samples, samples) {
+            guard attempt.beforeUptime.isFinite, attempt.afterUptime.isFinite,
+                  attempt.beforeUptime >= previousPostEnd,
+                  attempt.afterUptime >= attempt.beforeUptime,
+                  receipt.receivedAt.isFinite, receipt.receivedAt >= previousReceipt,
+                  receipt.receivedAt >= attempt.beforeUptime,
+                  receipt.receivedAt < until else { return false }
+            previousPostEnd = attempt.afterUptime
+            previousReceipt = receipt.receivedAt
+        }
+        return true
     }
 
     var diagnostics: String {

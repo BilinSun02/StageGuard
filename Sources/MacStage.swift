@@ -262,6 +262,7 @@ struct DragMouseProbeSummary {
     let authenticatedCompleteSequence: Bool
     let registrationHealthyAtStop: Bool
     let registrationRetired: Bool
+    let submissionTemporallyConsistent: Bool
 }
 
 struct DragRestorationResult {
@@ -604,7 +605,11 @@ private final class DragMouseProbe {
             trace.disabledCount == 0 && trace.overflow == 0
     }
 
-    func stop() -> DragMouseProbeSummary {
+    func stop(submission: DragSubmissionTrace? = nil) -> DragMouseProbeSummary {
+        let closedAt = ProcessInfo.processInfo.systemUptime
+        let submissionTemporallyConsistent = submission.map {
+            trace.temporallyConsistent(with: $0, drainDuration: 0.25, closedAt: closedAt)
+        } ?? false
         let enabledAtStop = tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
         let registrationHealthyAtStop = requireRegistration && registrationCheckpoint()
         var portInvalidated = false
@@ -629,6 +634,7 @@ private final class DragMouseProbe {
         let diagnostics = "observer=annotatedSession listenOnly=true enabledAtStop=\(enabledAtStop) " +
             "registrationRequired=\(requireRegistration) registrationID=\(String(describing: registrationID)) " +
             "registrationHealthyAtStop=\(registrationHealthyAtStop) registrationRetired=\(registrationRetired) " +
+            "submissionTemporallyConsistent=\(submissionTemporallyConsistent) receiptClosedAtUptime=\(closedAt) " +
             trace.diagnostics
         return DragMouseProbeSummary(diagnostics: diagnostics, taggedCount: trace.samples.count,
                                      untaggedCount: trace.untaggedCount,
@@ -636,7 +642,8 @@ private final class DragMouseProbe {
                                      enabledAtStop: enabledAtStop,
                                      authenticatedCompleteSequence: trace.authenticatedCompleteSequence,
                                      registrationHealthyAtStop: registrationHealthyAtStop,
-                                     registrationRetired: registrationRetired)
+                                     registrationRetired: registrationRetired,
+                                     submissionTemporallyConsistent: submissionTemporallyConsistent)
     }
 }
 
@@ -2227,6 +2234,7 @@ final class MacStage {
             lastDragProbeClean = false
             lastDragInputBoundary = nil
             var dragSubmitted = false
+            var submission = DragSubmissionTrace()
             defer {
                 if probeStatus == "active" {
                     // Brief bounded drain after mouse-up, never while held.
@@ -2234,10 +2242,11 @@ final class MacStage {
                     // Include teardown/logging/return time in the event-age
                     // check; do not leave an unobserved gap before postedAt.
                     lastDragInputBoundary = ProcessInfo.processInfo.systemUptime
-                    let summary = DispatchQueue.main.sync { probe.stop() }
+                    let completedSubmission = submission
+                    let summary = DispatchQueue.main.sync { probe.stop(submission: completedSubmission) }
                     lastDragProbeClean = dragSubmitted && probe.veto.isClean && summary.enabledAtStop &&
                         summary.authenticatedCompleteSequence && summary.registrationHealthyAtStop &&
-                        summary.registrationRetired &&
+                        summary.registrationRetired && summary.submissionTemporallyConsistent &&
                         summary.untaggedCount == 0 && summary.disabledCount == 0 && summary.overflow == 0
                     log("Drag receipt group=\(ids.sorted()) status=active submitted=\(dragSubmitted) " +
                         "restorationObserverClean=\(lastDragProbeClean) " + summary.diagnostics)
@@ -2270,7 +2279,7 @@ final class MacStage {
             guard probe.veto.isClean, canContinue(), noInputSince(preparationStarted) else { return .cancelled }
             let result = dragThumbnail(ids, from: target, to: destination,
                                        receiptTag: probe.tag, veto: probe.veto,
-                                       inputBoundary: preparationStarted, log: log)
+                                       inputBoundary: preparationStarted, trace: &submission, log: log)
             dragSubmitted = result == .posted
             return result
         }
@@ -2300,7 +2309,8 @@ final class MacStage {
 
     private func dragThumbnail(_ ids: Set<WindowID>, from start: CGPoint, to end: CGPoint,
                                receiptTag: Int64?, veto: InputActivityVeto,
-                               inputBoundary: TimeInterval, log: (String) -> Void) -> StripClickResult {
+                               inputBoundary: TimeInterval, trace: inout DragSubmissionTrace,
+                               log: (String) -> Void) -> StripClickResult {
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
                                  mouseCursorPosition: start, mouseButton: .left),
@@ -2355,7 +2365,6 @@ final class MacStage {
         // Experiment B: use the session posting location for the complete
         // drag. Keep the source, geometry, event numbers, timestamps and
         // intended spacing unchanged to isolate the posting location.
-        var trace = DragSubmissionTrace()
         let now = { ProcessInfo.processInfo.systemUptime }
         let timestamp: (CGEvent) -> UInt64 = { $0.timestamp }
         let post: (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }

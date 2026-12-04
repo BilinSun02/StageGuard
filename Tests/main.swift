@@ -1198,8 +1198,13 @@ check(!makeAuthenticatedReceipt(types: [1, 2]).authenticatedCompleteSequence, "p
 check(!makeAuthenticatedReceipt(types: exactReceiptTypes + [2]).authenticatedCompleteSequence, "duplicate release cannot authorize restoration")
 check(!makeAuthenticatedReceipt(types: [2] + Array(exactReceiptTypes.dropFirst())).authenticatedCompleteSequence, "wrong receipt order cannot authorize restoration")
 let wrongSourceReceipt = makeAuthenticatedReceipt(foreignIndex: 5)
-check(wrongSourceReceipt.completeSequence && !wrongSourceReceipt.authenticatedCompleteSequence,
-      "matching tag and complete shape do not authenticate foreign PID")
+check(!wrongSourceReceipt.completeSequence && !wrongSourceReceipt.authenticatedCompleteSequence &&
+      wrongSourceReceipt.untaggedCount == 1 && wrongSourceReceipt.samples.count == 13,
+      "matching tag from foreign PID counted without retaining metadata")
+var foreignPayload = DragReceiptTrace(tag: 17, ownPID: 42)
+foreignPayload.observe(tag: 17, sourcePID: 77) { fatalError("foreign-source payload must not be read") }
+check(foreignPayload.samples.isEmpty && foreignPayload.untaggedCount == 1,
+      "foreign source is rejected before payload capture")
 check(!makeAuthenticatedReceipt(tag: 0).authenticatedCompleteSequence, "zero tag refused")
 check(!makeAuthenticatedReceipt(ownPID: 0).authenticatedCompleteSequence, "zero source PID refused")
 authenticated.noteDisabled()
@@ -1207,6 +1212,52 @@ check(!authenticated.authenticatedCompleteSequence, "disabled observer refuses r
 var overflowAuthenticated = makeAuthenticatedReceipt()
 for _ in 0..<65 { overflowAuthenticated.observe(tag: 17, sourcePID: 42) { receiptSample(6) } }
 check(!overflowAuthenticated.authenticatedCompleteSequence && overflowAuthenticated.overflow > 0, "overflow refuses restoration")
+ 
+// Same clock domain for observed callbacks and local call boundaries.
+// Use the simulated trace above; never post real events.
+func temporalReceipts(times: [TimeInterval]) -> DragReceiptTrace {
+    var receipt = DragReceiptTrace(tag: 17, ownPID: 42)
+    for (index, time) in times.enumerated() {
+        receipt.observe(tag: 17, sourcePID: 42) {
+            .init(type: exactReceiptTypes[index], timestamp: UInt64(index), receivedAt: time,
+                  number: 7, x: Double(index), y: 20, flags: 0, clickState: 1,
+                  sourcePID: 42, targetPID: 99)
+        }
+    }
+    return receipt
+}
+let callbackTimes = trace.samples.map { $0.beforeUptime }
+let drainEnd = trace.samples.last!.afterUptime + 0.25
+let timingReceipt = temporalReceipts(times: callbackTimes)
+check(timingReceipt.temporallyConsistent(with: trace, drainDuration: 0.25, closedAt: drainEnd),
+      "receipt at call start is allowed before post returns")
+check(!timingReceipt.temporallyConsistent(with: trace, drainDuration: 0.25, closedAt: drainEnd - 0.001),
+      "premature drain close refused")
+var earlyTimes = callbackTimes
+earlyTimes[5] -= 0.001
+check(!temporalReceipts(times: earlyTimes).temporallyConsistent(with: trace, drainDuration: 0.25, closedAt: drainEnd),
+      "receipt before corresponding submission refused")
+var lateTimes = callbackTimes
+lateTimes[13] = drainEnd
+check(!temporalReceipts(times: lateTimes).temporallyConsistent(with: trace, drainDuration: 0.25, closedAt: drainEnd + 1),
+      "receipt at drain deadline refused despite delayed close")
+lateTimes[13] = drainEnd - 0.001
+check(temporalReceipts(times: lateTimes).temporallyConsistent(with: trace, drainDuration: 0.25, closedAt: drainEnd + 1),
+      "receipt within drain allowed")
+var reversedTimes = callbackTimes
+reversedTimes[5] = callbackTimes[6] + 0.001
+check(!temporalReceipts(times: reversedTimes).temporallyConsistent(with: trace, drainDuration: 0.25, closedAt: drainEnd),
+      "nonmonotonic receipt clock refused")
+var invalidTimes = callbackTimes
+invalidTimes[4] = .nan
+check(!temporalReceipts(times: invalidTimes).temporallyConsistent(with: trace, drainDuration: 0.25, closedAt: drainEnd),
+      "nonfinite receipt clock refused")
+check(!timingReceipt.temporallyConsistent(with: DragSubmissionTrace(), drainDuration: 0.25, closedAt: drainEnd),
+      "missing submission attempts refused")
+check(!timingReceipt.temporallyConsistent(with: trace, drainDuration: .nan, closedAt: drainEnd),
+      "invalid drain duration refused")
+check(!timingReceipt.temporallyConsistent(with: trace, drainDuration: 0.25, closedAt: .infinity),
+      "invalid close clock refused")
 var duplicateUpReceipt = DragReceiptTrace(tag: 54321, ownPID: 42)
 let duplicateUpSequence = [UInt32(1)] + Array(repeating: UInt32(6), count: 12) + [UInt32(2), UInt32(2)]
 for (index, type) in duplicateUpSequence.enumerated() {
