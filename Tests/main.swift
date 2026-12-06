@@ -823,6 +823,55 @@ let largeInventory = StageEvidencePolicy.inventorySelection(
 check(largeInventory.total == 28 && largeInventory.selected == Array(3...18).map(UInt32.init) &&
       largeInventory.truncated, "unrepresented inventory has independent deterministic cap")
 
+// Exact-ID CG owner attribution is diagnostic only and has explicit
+// missing, ambiguous, owner-PID-unavailable, and incomplete-snapshot outcomes.
+let ownerRow = StageEvidenceCGOwnerRow(id: 51, pid: 900, layer: 0,
+                                       frame: nil, alpha: 1, onScreen: true)
+check(StageEvidencePolicy.ownerMatch(for: 51, rows: [ownerRow]) == .unique(ownerRow),
+      "one exact CG row with an owner PID is uniquely attributed")
+check(StageEvidencePolicy.ownerMatch(for: 52, rows: [ownerRow]) == .missing,
+      "an exact AX ID absent from a complete CG snapshot is reported missing")
+let duplicateOwnerRow = StageEvidenceCGOwnerRow(id: 51, pid: 901, layer: 0,
+                                                frame: nil, alpha: 1, onScreen: false)
+check(StageEvidencePolicy.ownerMatch(for: 51, rows: [ownerRow, duplicateOwnerRow]) == .ambiguous(matches: 2),
+      "duplicate exact-ID CG rows remain ambiguous")
+let ownerlessRow = StageEvidenceCGOwnerRow(id: 53, pid: nil, layer: 0,
+                                           frame: nil, alpha: 1, onScreen: nil)
+check(StageEvidencePolicy.ownerMatch(for: 53, rows: [ownerlessRow]) == .ownerPIDUnavailable(ownerlessRow),
+      "one exact CG row without an owner PID is distinguished from a missing row")
+check(StageEvidencePolicy.ownerMatch(for: 51, rows: [ownerRow], snapshotComplete: false) ==
+      .incompleteSnapshot(matches: 1) &&
+      StageEvidencePolicy.ownerMatch(for: 52, rows: [], snapshotComplete: false) ==
+      .incompleteSnapshot(matches: 0),
+      "a truncated CG snapshot cannot claim unique ownership or definitive absence")
+let processLaunchDate = Date(timeIntervalSince1970: 1_700_000_000)
+let processCandidate = StageEvidenceProcessCandidate(pid: 900,
+    bundleIdentifier: "com.example.owner", launchDate: processLaunchDate)
+check(StageEvidencePolicy.processIdentity(for: 900, candidates: [processCandidate]) ==
+      .resolved(bundleIdentifier: "com.example.owner", launchDate: processLaunchDate),
+      "process identity resolves only the exact PID candidate")
+check(StageEvidencePolicy.processIdentity(for: 902, candidates: [processCandidate]) == .unresolved &&
+      StageEvidencePolicy.processIdentity(for: 900, candidates: [processCandidate, processCandidate]) == .unresolved,
+      "missing or duplicate live process identity remains unresolved")
+let offscreenOwnerRow = StageEvidenceCGOwnerRow(id: 54, pid: 900, layer: 0,
+                                                frame: nil, alpha: 1, onScreen: false)
+let unknownVisibilityOwnerRow = StageEvidenceCGOwnerRow(id: 55, pid: 900, layer: 0,
+                                                        frame: nil, alpha: 1, onScreen: nil)
+check(StageEvidencePolicy.ownerMatch(for: 54, rows: [offscreenOwnerRow]) == .unique(offscreenOwnerRow) &&
+      StageEvidencePolicy.ownerMatch(for: 55, rows: [unknownVisibilityOwnerRow]) == .unique(unknownVisibilityOwnerRow) &&
+      offscreenOwnerRow.onScreen == false && unknownVisibilityOwnerRow.onScreen == nil,
+      "off-screen and unknown visibility remain distinct metadata, not ownership filters")
+let sameProcessDifferentWindows = [
+    StageEvidenceCGOwnerRow(id: 61, pid: 900, layer: 0, frame: nil, alpha: 1, onScreen: true),
+    StageEvidenceCGOwnerRow(id: 62, pid: 900, layer: 0, frame: nil, alpha: 1, onScreen: true)
+]
+check(StageEvidencePolicy.ownerMatch(for: 61, rows: sameProcessDifferentWindows) ==
+      .unique(sameProcessDifferentWindows[0]) &&
+      StageEvidencePolicy.ownerMatch(for: 62, rows: sameProcessDifferentWindows) ==
+      .unique(sameProcessDifferentWindows[1]) &&
+      StageEvidencePolicy.stageGroupContinuity == "unproven",
+      "shared process ownership does not merge distinct window IDs into a stage group")
+
 let settleSnapshot = s([9], [[1,2]])
 let settleKey = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[1,2]], frontToBack: [9], foregroundPID: 42, visibleOwners: [.init(id: 9, pid: 42)])
 let reorderedKey = StageEvidenceReadingKey(snapshot: settleSnapshot, orderedGroups: [[2,1]], frontToBack: [9], foregroundPID: 42, visibleOwners: [.init(id: 9, pid: 42)])

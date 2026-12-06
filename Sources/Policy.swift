@@ -216,6 +216,43 @@ struct StageEvidenceWindowOwner: Equatable {
     let pid: Int32
 }
 
+// One CoreGraphics row for an exact exposed AX window ID. These fields are
+// descriptive metadata only; visibility, PID and Space never imply group membership.
+struct StageEvidenceCGOwnerRow: Equatable {
+    let id: WindowID
+    let pid: Int32?
+    let layer: Int?
+    let frame: WindowFrame?
+    let alpha: Double?
+    let onScreen: Bool?
+
+    var diagnostics: String {
+        let bounds = frame.map { [$0.x, $0.y, $0.width, $0.height] }
+        return "id=\(id) pid=\(String(describing: pid)) layer=\(String(describing: layer)) " +
+            "bounds=\(String(describing: bounds)) alpha=\(String(describing: alpha)) " +
+            "onScreen=\(String(describing: onScreen))"
+    }
+}
+
+enum StageEvidenceCGOwnerMatch: Equatable {
+    case unique(StageEvidenceCGOwnerRow)
+    case missing
+    case ambiguous(matches: Int)
+    case ownerPIDUnavailable(StageEvidenceCGOwnerRow)
+    case incompleteSnapshot(matches: Int)
+}
+
+struct StageEvidenceProcessCandidate: Equatable {
+    let pid: Int32
+    let bundleIdentifier: String?
+    let launchDate: Date?
+}
+
+enum StageEvidenceProcessIdentity: Equatable {
+    case resolved(bundleIdentifier: String?, launchDate: Date?)
+    case unresolved
+}
+
 struct StageEvidenceReadingKey: Equatable {
     let snapshot: Snapshot
     let orderedGroups: [[WindowID]]
@@ -320,6 +357,30 @@ struct StageEvidenceProjectionDelta: Equatable {
 enum StageEvidencePolicy {
     static let maximumWindowIDs = 16
     static let maximumInventoryIDs = 16
+
+    // Match by exact CG window ID only. A shared PID, Space, or visibility
+    // value is never used to combine windows into a Stage Manager group.
+    static func ownerMatch(for id: WindowID,
+                           rows: [StageEvidenceCGOwnerRow],
+                           snapshotComplete: Bool = true) -> StageEvidenceCGOwnerMatch {
+        let matches = rows.filter { $0.id == id }
+        guard snapshotComplete else { return .incompleteSnapshot(matches: matches.count) }
+        guard !matches.isEmpty else { return .missing }
+        guard matches.count == 1, let row = matches.first else {
+            return .ambiguous(matches: matches.count)
+        }
+        guard row.pid != nil else { return .ownerPIDUnavailable(row) }
+        return .unique(row)
+    }
+
+    // Resolve only one live NSRunningApplication candidate for the exact PID.
+    // Missing or duplicate process identities remain unresolved.
+    static func processIdentity(for pid: Int32,
+                                candidates: [StageEvidenceProcessCandidate]) -> StageEvidenceProcessIdentity {
+        let matches = candidates.filter { $0.pid == pid }
+        guard matches.count == 1, let match = matches.first else { return .unresolved }
+        return .resolved(bundleIdentifier: match.bundleIdentifier, launchDate: match.launchDate)
+    }
 
     // These are unrepresented CG candidates, not inferred stage groups.
     // The independent budget cannot displace ordinary tracked-window samples.

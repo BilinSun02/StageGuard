@@ -186,6 +186,11 @@ struct StripEvidenceCGWindow {
     let alpha: Double?
     let onScreen: Bool?
 
+    var ownerRow: StageEvidenceCGOwnerRow {
+        StageEvidenceCGOwnerRow(id: id, pid: pid, layer: layer, frame: frame,
+                                alpha: alpha, onScreen: onScreen)
+    }
+
     var diagnostics: String {
         let bounds = frame.map { [$0.x, $0.y, $0.width, $0.height] }
         return "id=\(id):pid=\(String(describing: pid)):frame=\(String(describing: bounds)):" +
@@ -826,8 +831,8 @@ final class MacStage {
     }
 
     // Explicit opt-in measurement. The full CG list is not a stage inventory.
-    // Limit retained metadata to tracked IDs; all rows are used temporarily
-    // only to disambiguate a geometry-based AX mapping.
+    // Retain metadata only for tracked IDs; the bounded full list is temporary
+    // input for geometry correlation and exact exposed-ID owner attribution.
     private func evidenceCGRows(options: CGWindowListOption = [.optionAll, .excludeDesktopElements]) -> [StripEvidenceCGWindow]? {
         guard let windows = CGWindowListCopyWindowInfo(options,
             kCGNullWindowID) as? [[String: Any]] else { return nil }
@@ -878,46 +883,133 @@ final class MacStage {
         log("Stage evidence foreground focus phase=\(phase) pid=\(pid) " +
             "axFocusedWindowID=\(String(describing: focusedID)) mapping=\(focusStatus) authorizationUse=none")
 
-        // The fresh list may change between queries; it is not the original
-        // sample. In particular a missing onScreen metadata key is not false.
+        // One bounded all-window snapshot is reused for exact AX member-ID
+        // attribution. The separate on-screen query preserves the existing
+        // foreground visibility diagnostic; neither snapshot proves grouping.
         let onScreen = canContinue() ? evidenceCGRows(options: [.optionOnScreenOnly, .excludeDesktopElements]) : nil
         let all = canContinue() ? evidenceCGRows() : nil
-        if let onScreen, let all {
+        if let all {
             let rowLimit = 2048
             let sampleLimit = 24
-            let onIDs = Set(onScreen.prefix(rowLimit).map(\.id))
-            let candidates = all.prefix(rowLimit).filter {
-                $0.pid == pid || selectedIDs.contains($0.id) || $0.id == focusedID
-            }
-            for row in candidates.prefix(sampleLimit) {
-                guard canContinue() else { break }
-                let onList = onIDs.contains(row.id)
-                var reasons: [String] = []
-                if !onList { reasons.append("notInFreshOnScreenPrefix") }
-                if stripIDs.contains(row.id) { reasons.append("representedInStrip") }
-                if row.pid == ownPID { reasons.append("ownPID") }
-                if row.pid == pid && (before.activationPolicy != .regular || before.isHidden) {
-                    reasons.append("foregroundAppNotRegularOrHidden")
+            let boundedAll = Array(all.prefix(rowLimit))
+
+            if let onScreen {
+                let onIDs = Set(onScreen.prefix(rowLimit).map(\.id))
+                let candidates = boundedAll.filter {
+                    $0.pid == pid || selectedIDs.contains($0.id) || $0.id == focusedID
                 }
-                if row.layer != 0 { reasons.append("layerNotZeroOrUnknown") }
-                if (row.alpha ?? 0) <= 0.05 { reasons.append("alphaLowOrUnknown") }
-                if let frame = row.frame, frame.isUsable {
-                    let intersection = screen.intersection(frame.rect)
-                    if intersection.isNull || intersection.width * intersection.height < frame.width * frame.height * 0.55 {
-                        reasons.append("insufficientMainDisplayIntersection")
+                for row in candidates.prefix(sampleLimit) {
+                    guard canContinue() else { break }
+                    let onList = onIDs.contains(row.id)
+                    var reasons: [String] = []
+                    if !onList { reasons.append("notInFreshOnScreenPrefix") }
+                    if stripIDs.contains(row.id) { reasons.append("representedInStrip") }
+                    if row.pid == ownPID { reasons.append("ownPID") }
+                    if row.pid == pid && (before.activationPolicy != .regular || before.isHidden) {
+                        reasons.append("foregroundAppNotRegularOrHidden")
                     }
-                } else { reasons.append("boundsTooSmallOrUnavailable") }
-                log("Stage evidence foreground row phase=\(phase) \(row.diagnostics) " +
-                    "inFreshOnScreenPrefix=\(onList) inOriginalVisible=\(selectedIDs.contains(row.id)) " +
-                    "inOriginalStrip=\(stripIDs.contains(row.id)) focusedIDMatch=\(focusedID == row.id) " +
-                    "possibleExclusions=\(reasons) authorizationUse=none")
+                    if row.layer != 0 { reasons.append("layerNotZeroOrUnknown") }
+                    if (row.alpha ?? 0) <= 0.05 { reasons.append("alphaLowOrUnknown") }
+                    if let frame = row.frame, frame.isUsable {
+                        let intersection = screen.intersection(frame.rect)
+                        if intersection.isNull || intersection.width * intersection.height < frame.width * frame.height * 0.55 {
+                            reasons.append("insufficientMainDisplayIntersection")
+                        }
+                    } else { reasons.append("boundsTooSmallOrUnavailable") }
+                    log("Stage evidence foreground row phase=\(phase) \(row.diagnostics) " +
+                        "inFreshOnScreenPrefix=\(onList) inOriginalVisible=\(selectedIDs.contains(row.id)) " +
+                        "inOriginalStrip=\(stripIDs.contains(row.id)) focusedIDMatch=\(focusedID == row.id) " +
+                        "possibleExclusions=\(reasons) authorizationUse=none")
+                }
+                log("Stage evidence foreground CG phase=\(phase) allRows=\(all.count) onScreenRows=\(onScreen.count) " +
+                    "candidateRows=\(candidates.count) rowLimit=\(rowLimit) sampleLimit=\(sampleLimit) " +
+                    "truncated=\(all.count > rowLimit || onScreen.count > rowLimit || candidates.count > sampleLimit || !canContinue()) " +
+                    "freshLists=true atomic=false authorizationUse=none")
+            } else {
+                log("Stage evidence foreground CG phase=\(phase) status=onScreenUnavailable allRows=\(all.count) " +
+                    "rowLimit=\(rowLimit) truncated=\(all.count > rowLimit) freshLists=false atomic=false authorizationUse=none")
             }
-            log("Stage evidence foreground CG phase=\(phase) allRows=\(all.count) onScreenRows=\(onScreen.count) " +
-                "candidateRows=\(candidates.count) rowLimit=\(rowLimit) sampleLimit=\(sampleLimit) " +
-                "truncated=\(all.count > rowLimit || onScreen.count > rowLimit || candidates.count > sampleLimit || !canContinue()) " +
-                "freshLists=true atomic=false authorizationUse=none")
+
+            // Attribute every exact member ID exposed by AX, independently.
+            // PID equality, bounds, visibility and Space are never membership evidence.
+            let ownerRows = boundedAll
+                .filter { stripIDs.contains($0.id) }
+                .map(\.ownerRow)
+            let ownerRowsByID = Dictionary(grouping: ownerRows, by: \.id)
+            let ownerPIDs = Set(ownerRows.compactMap(\.pid))
+            let processCandidates: [StageEvidenceProcessCandidate]
+            if canContinue(), !ownerPIDs.isEmpty {
+                processCandidates = NSWorkspace.shared.runningApplications
+                    .filter { !$0.isTerminated && ownerPIDs.contains(Int32($0.processIdentifier)) }
+                    .map {
+                        StageEvidenceProcessCandidate(pid: Int32($0.processIdentifier),
+                            bundleIdentifier: $0.bundleIdentifier, launchDate: $0.launchDate)
+                    }
+            } else {
+                processCandidates = []
+            }
+            let launchDateFormatter = ISO8601DateFormatter()
+            let ownerIDs = stripIDs.sorted()
+            var mappedOwnerIDs = 0
+            for id in ownerIDs {
+                guard canContinue() else { break }
+                mappedOwnerIDs += 1
+                switch StageEvidencePolicy.ownerMatch(for: id, rows: ownerRowsByID[id] ?? [],
+                                                      snapshotComplete: all.count <= rowLimit) {
+                case .missing:
+                    log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=noCGRow " +
+                        "cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                case .ambiguous(let matches):
+                    log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=ambiguousCGRows " +
+                        "matches=\(matches) cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                case .ownerPIDUnavailable(let row):
+                    log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=ownerPIDUnavailable " +
+                        "\(row.diagnostics) cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                case .incompleteSnapshot(let matches):
+                    let observed = (ownerRowsByID[id] ?? []).map(\.diagnostics).joined(separator: ";")
+                    log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=boundedSnapshotIncomplete " +
+                        "observedMatches=\(matches) matchingRows=\(observed) cgSnapshotTruncated=true " +
+                        "stageGroupContinuity=unproven authorizationUse=none")
+                case .unique(let row):
+                    guard let ownerPID = row.pid else {
+                        log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=ownerPIDUnavailable " +
+                            "\(row.diagnostics) cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                        continue
+                    }
+                    let identity = StageEvidencePolicy.processIdentity(for: ownerPID, candidates: processCandidates)
+                    let identityDescription: String
+                    switch identity {
+                    case .unresolved:
+                        identityDescription = "processIdentity=unresolved"
+                    case .resolved(let bundleIdentifier, let launchDate):
+                        var fields = ["processIdentity=resolved"]
+                        if let bundleIdentifier { fields.append("bundleID=\(bundleIdentifier)") }
+                        if let launchDate {
+                            fields.append("launchDate=\(launchDateFormatter.string(from: launchDate))")
+                        }
+                        identityDescription = fields.joined(separator: " ")
+                    }
+                    log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=uniqueCGRow " +
+                        "\(row.diagnostics) \(identityDescription) " +
+                        "cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                }
+            }
+            log("Stage evidence strip owner summary phase=\(phase) ids=\(ownerIDs) " +
+                "mapped=\(mappedOwnerIDs) truncated=\(mappedOwnerIDs != ownerIDs.count) " +
+                "cgRows=\(all.count) scanned=\(boundedAll.count) cgSnapshotTruncated=\(all.count > rowLimit) " +
+                "stageGroupContinuity=unproven authorizationUse=none")
         } else {
             log("Stage evidence foreground CG phase=\(phase) status=unavailable authorizationUse=none")
+            let ownerIDs = stripIDs.sorted()
+            var reportedOwnerIDs = 0
+            for id in ownerIDs {
+                guard canContinue() else { break }
+                reportedOwnerIDs += 1
+                log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=cgSnapshotUnavailable authorizationUse=none")
+            }
+            log("Stage evidence strip owner summary phase=\(phase) ids=\(ownerIDs) " +
+                "reported=\(reportedOwnerIDs) truncated=\(reportedOwnerIDs != ownerIDs.count) " +
+                "cgSnapshotAvailable=false stageGroupContinuity=unproven authorizationUse=none")
         }
         let afterPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let matches = reading.foregroundPID == pid && afterPID == pid && canContinue()
