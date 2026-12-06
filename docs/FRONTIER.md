@@ -540,3 +540,39 @@ SkyLight: requested=5, sampled=5, truncated=false, active Space 1 before/after, 
 7. End the task after reporting whether any actual two-window source group and named singleton destination can be established. If not, no further guest diagnostic on this unchanged fixture. Return to coordinator/coder analysis to decide whether a source-only diagnostic enhancement is warranted. No Observe, thumbnail click, app launch, Dock/Mission Control, grouping, recovery, permission/TCC, candidate swap, rebuild or InputWitness interaction.
 
 This is log reconciliation only. It does not authorize a native trial or any recovery action.
+
+### SG-HOLD-NATIVE-05 result: inconclusive for fixture qualification (2026-12-06)
+
+Luna reports a read-only reconciliation of the existing SG-HOLD-NATIVE-04 interval only. No new diagnostic, enumeration, app activation or thumbnail click. Candidate b475c2f PID 10778 at the exact stable executable path remained paused; status at 07:42:13Z: generation 3, baselineReady=false, timerActive=false, pending=false, probeStopped=true. PID 9273 and rollback bundle untouched.
+
+The recovered baseline (07:32:47Z) records space=1, visible=[136], and exposed groups [[145],[2934],[2642],[2724]]. Ordered AX traversal groups were [[2642],[145],[2724],[2934]], with CG front-to-back [136] and foregroundPID=400. The separate foreground record identifies PID 400 as com.apple.Terminal, hidden=false; focused AX window ID 136 mapped successfully. The six foreground CG candidates were all owner PID 400: ID 136 was the sole on-screen/focused visible row; ID 137 was not in the fresh on-screen list; IDs 2554, 2555, 2556 and 2557 were 1024x30 rows and failed the size/on-screen criteria. Thus the capture independently identifies one visible Terminal window, not a two-window active source group.
+
+AX traversal completed (visited=7, truncated=false, failures=0). Four exposed ordered AXWindowsIDs arrays are singletons: [2642], [145], [2724], [2934]. Their groupRecord nodes 4-7 are AXButton nodes with class=actionable, actionable=true, actions AXAddToStage and AXPress, and exact one-ID arrays. Their titles and identifiers are nil. The four arrays therefore establish singleton cardinality in the exposed AX representation, but do not identify the owning applications. The report cannot map those IDs to the visible Settings, Weather, Safari and Passwords labels without guessing from order or geometry.
+
+All five SkyLight rows (136, 145, 2642, 2724, 2934) reported spaces=[1] and orderedIn; sample and reading/foreground/Space brackets matched. These remain desktop Space and order observations, not proof of Stage Manager group continuity. The CG inventory was truncated (23 eligible unrepresented IDs, 16 selected); the WindowManager CG sample had groupAssociation=unknown. The reported CG row 388 / PID 401 was orderedOut with emptyAmbiguous spaces and is not a visible destination identity.
+
+**Adjudication:** SG-HOLD-NATIVE-05 closes INCONCLUSIVE FOR FIXTURE QUALIFICATION. PID 400 is Terminal; only one visible/focused source window is independently identified; no two-window source group and no named singleton destination are established. No hold-policy trial occurred, so this is not a policy failure or refusal. Keep PID 10778 paused, PID 9273 and rollback bundle untouched. No further diagnostic on the unchanged fixture.
+
+### Coordinator source review and next bounded coder assignment — SG-HOLD-NATIVE-06
+
+Pinned b475c2f source review identifies a specific diagnostic coverage gap, not a Stage Manager API failure:
+
+- `Reading.stageEvidenceKey` stores ordered AX group arrays and owner PIDs only for currently visible CG windows (`MacStage.swift`, Reading around lines 280-300).
+- `evidenceCGRows()` already extracts exact CG window ID, owner PID, bounds, layer, alpha and onScreen metadata (`MacStage.swift` around lines 828-849).
+- `inspectForegroundEvidence()` already computes `stripIDs`, but its CG candidate filter includes foreground-PID rows, visible IDs and focused ID—not the exposed strip/group IDs. It therefore does not log owner-PID attribution for the AXWindowsIDs in those groups (`MacStage.swift` around lines 854-928).
+- `inspectUnrepresentedInventory()` deliberately excludes every ID already represented by the visible set or exposed AX groups, so it cannot fill this gap (`MacStage.swift` around lines 1158-1205).
+- `captureStageContinuityEvidence()` calls SkyLight Space/order queries for tracked group IDs but those records contain no owner PID or bundle identifier. The AX schema survey logs the WindowManager AXButton's structural metadata, not the owner of each member window.
+
+**Decision:** a narrowly scoped, diagnostic-only owner-attribution enhancement is warranted. It may identify which application owns each already-exposed AX member ID on a future naturally prepared fixture. It cannot retroactively qualify this fixture, prove uninterrupted native group continuity, discover hidden group membership, or create the missing two-window source pair.
+
+**Assignment SG-HOLD-NATIVE-06 — coder, source-only diagnostic enhancement; no guest work:**
+
+1. Work from exact candidate commit b475c2f on `fix/empty-strip-decision-evidence`; do not merge or change the hold-policy candidate.
+2. In the existing bounded foreground evidence capture, include every exact ID from `reading.snapshot.groups` / `stripIDs` in the CG owner-attribution lookup. Reuse one bounded `CGWindowListCopyWindowInfo(.optionAll)` snapshot where possible; do not add repeated unbounded enumerations.
+3. For each exposed group member ID, emit an explicit mapping result: exactly one matching CG row, no row, duplicate/ambiguous rows, or row without owner PID. For a unique row, report the CG owner PID and non-content metadata (layer, bounds, alpha, onScreen). Resolve a live `NSRunningApplication` for that exact PID and report bundle identifier and launch date only when available; otherwise report unresolved. Do not use window titles, contents, preview geometry, thumbnail order or owner-name strings to infer app identity.
+4. Preserve the AX group array as the only source for exposed membership. The new CG owner mapping identifies a process owner only; it must not infer group membership from shared PID, Space, visibility or geometry. Keep `stageGroupContinuity=unproven` and `authorizationUse=none`.
+5. Keep the enhancement strictly diagnostic. Do not add owner mapping to `EmptyStripTransitionHold`, recovery eligibility, mutation selection, transaction state, or any authorization predicate. Do not change the 3-second deadline, source accounting, foreground pinning, two-coherent-sample requirement, or existing safety/input vetoes.
+6. Add focused pure-policy tests for unique, missing, duplicate and nil-PID CG matches, unresolved process identity, and onScreen=false/nil remaining distinct from ownership. Ensure no test treats PID equality or Space equality as group membership.
+7. Return the source diff, tests, and a concise privacy/latency assessment. No guest build, deployment, launch, UTM interaction, permission change, backup change, candidate swap, recovery trial, or native Stage Manager experiment. Do not modify main or merge the branch.
+
+After the coder review, the coordinator will decide whether to accept the diagnostic-only patch for a future separately authorized guest build. Any future fixture still needs an independently established active source group with at least two identified windows and a separately identified singleton destination. Mapping the four current singleton IDs alone cannot satisfy that prerequisite.
