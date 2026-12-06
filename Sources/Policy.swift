@@ -253,6 +253,41 @@ enum StageEvidenceProcessIdentity: Equatable {
     case unresolved
 }
 
+
+// Accounting for downstream work after CGWindowListCopyWindowInfo has returned
+// and evidenceCGRows has materialized every row with a window ID. The two
+// upstream operations are intentionally not bounded by this post-copy limit.
+struct StageEvidenceCGSnapshotAccounting: Equatable {
+    let rawRowsReturned: Int
+    let materializedRows: Int
+    let scannedRows: Int
+    let postCopyProcessingLimit: Int?
+
+    init(rawRowsReturned: Int, materializedRows: Int, scannedRows: Int,
+         postCopyProcessingLimit: Int? = nil) {
+        precondition(rawRowsReturned >= 0 && materializedRows >= 0 && scannedRows >= 0)
+        precondition(materializedRows <= rawRowsReturned)
+        precondition(scannedRows <= materializedRows)
+        precondition(postCopyProcessingLimit.map { $0 > 0 } ?? true)
+        self.rawRowsReturned = rawRowsReturned
+        self.materializedRows = materializedRows
+        self.scannedRows = scannedRows
+        self.postCopyProcessingLimit = postCopyProcessingLimit
+    }
+
+    var acquisitionBounded: Bool { false }
+    var materializationBounded: Bool { false }
+    var downstreamTruncated: Bool { scannedRows < materializedRows }
+    var scanComplete: Bool { scannedRows == materializedRows }
+
+    var diagnostic: String {
+        "rawRowsReturned=\(rawRowsReturned) materializedRows=\(materializedRows) " +
+        "scannedRows=\(scannedRows) postCopyProcessingLimit=\(postCopyProcessingLimit.map { String($0) } ?? "none") " +
+        "acquisitionBounded=\(acquisitionBounded) materializationBounded=\(materializationBounded) " +
+        "downstreamTruncated=\(downstreamTruncated)"
+    }
+}
+
 struct StageEvidenceReadingKey: Equatable {
     let snapshot: Snapshot
     let orderedGroups: [[WindowID]]

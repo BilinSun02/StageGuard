@@ -198,6 +198,14 @@ struct StripEvidenceCGWindow {
     }
 }
 
+
+struct StageEvidenceCGSnapshot {
+    let rawRowsReturned: Int
+    let rows: [StripEvidenceCGWindow]
+
+    var materializedRows: Int { rows.count }
+}
+
 struct StripEvidenceAXWindow {
     let element: AXUIElement
     let numbered: Bool
@@ -830,13 +838,13 @@ final class MacStage {
         return match
     }
 
-    // Explicit opt-in measurement. The full CG list is not a stage inventory.
-    // Retain metadata only for tracked IDs; the bounded full list is temporary
-    // input for geometry correlation and exact exposed-ID owner attribution.
-    private func evidenceCGRows(options: CGWindowListOption = [.optionAll, .excludeDesktopElements]) -> [StripEvidenceCGWindow]? {
+    // Explicit opt-in measurement. CGWindowListCopyWindowInfo acquires the full
+    // returned list and compactMap materializes every row with a window ID.
+    // Any row limit is applied by downstream callers, after both operations.
+    private func evidenceCGRows(options: CGWindowListOption = [.optionAll, .excludeDesktopElements]) -> StageEvidenceCGSnapshot? {
         guard let windows = CGWindowListCopyWindowInfo(options,
             kCGNullWindowID) as? [[String: Any]] else { return nil }
-        return windows.compactMap { w in
+        let rows = windows.compactMap { w -> StripEvidenceCGWindow? in
             guard let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value else { return nil }
             let b = w[kCGWindowBounds as String] as? [String: Any]
             let frame: WindowFrame?
@@ -852,6 +860,7 @@ final class MacStage {
                 alpha: (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
                 onScreen: (w[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue)
         }
+        return StageEvidenceCGSnapshot(rawRowsReturned: windows.count, rows: rows)
     }
 
     // Read-only diagnostic correlation, using fresh CG lists separate from
@@ -883,23 +892,54 @@ final class MacStage {
         log("Stage evidence foreground focus phase=\(phase) pid=\(pid) " +
             "axFocusedWindowID=\(String(describing: focusedID)) mapping=\(focusStatus) authorizationUse=none")
 
-        // One bounded all-window snapshot is reused for exact AX member-ID
-        // attribution. The separate on-screen query preserves the existing
-        // foreground visibility diagnostic; neither snapshot proves grouping.
-        let onScreen = canContinue() ? evidenceCGRows(options: [.optionOnScreenOnly, .excludeDesktopElements]) : nil
-        let all = canContinue() ? evidenceCGRows() : nil
-        if let all {
-            let rowLimit = 2048
+        // Both CoreGraphics calls acquire their complete returned lists and
+        // materialize all ID-bearing rows. The limits below apply only to
+        // downstream scans; neither acquisition nor materialization is bounded.
+        let onScreenSnapshot = canContinue()
+            ? evidenceCGRows(options: [.optionOnScreenOnly, .excludeDesktopElements]) : nil
+        let allSnapshot = canContinue() ? evidenceCGRows() : nil
+        if let allSnapshot {
+            let postCopyAttributionLimit = 2048
             let sampleLimit = 24
-            let boundedAll = Array(all.prefix(rowLimit))
+            let allRows = allSnapshot.rows
+            let onScreenRows = onScreenSnapshot?.rows
 
-            if let onScreen {
-                let onIDs = Set(onScreen.prefix(rowLimit).map(\.id))
-                let candidates = boundedAll.filter {
-                    $0.pid == pid || selectedIDs.contains($0.id) || $0.id == focusedID
+            var candidates: [StripEvidenceCGWindow] = []
+            var ownerRowsByID: [WindowID: [StageEvidenceCGOwnerRow]] = [:]
+            var scannedRows = 0
+            for row in allRows.prefix(postCopyAttributionLimit) {
+                guard canContinue() else { break }
+                scannedRows += 1
+                if row.pid == pid || selectedIDs.contains(row.id) || row.id == focusedID {
+                    candidates.append(row)
                 }
+                if stripIDs.contains(row.id) {
+                    ownerRowsByID[row.id, default: []].append(row.ownerRow)
+                }
+            }
+            let allAccounting = StageEvidenceCGSnapshotAccounting(
+                rawRowsReturned: allSnapshot.rawRowsReturned,
+                materializedRows: allSnapshot.materializedRows,
+                scannedRows: scannedRows,
+                postCopyProcessingLimit: postCopyAttributionLimit
+            )
+
+            let onScreenScannedRows = min(onScreenRows?.count ?? 0, postCopyAttributionLimit)
+            let onScreenAccounting = onScreenSnapshot.map {
+                StageEvidenceCGSnapshotAccounting(
+                    rawRowsReturned: $0.rawRowsReturned,
+                    materializedRows: $0.materializedRows,
+                    scannedRows: onScreenScannedRows,
+                    postCopyProcessingLimit: postCopyAttributionLimit
+                )
+            }
+
+            if let onScreenRows, let onScreenAccounting {
+                let onIDs = Set(onScreenRows.prefix(postCopyAttributionLimit).map(\.id))
+                var candidateRowsLogged = 0
                 for row in candidates.prefix(sampleLimit) {
                     guard canContinue() else { break }
+                    candidateRowsLogged += 1
                     let onList = onIDs.contains(row.id)
                     var reasons: [String] = []
                     if !onList { reasons.append("notInFreshOnScreenPrefix") }
@@ -921,21 +961,19 @@ final class MacStage {
                         "inOriginalStrip=\(stripIDs.contains(row.id)) focusedIDMatch=\(focusedID == row.id) " +
                         "possibleExclusions=\(reasons) authorizationUse=none")
                 }
-                log("Stage evidence foreground CG phase=\(phase) allRows=\(all.count) onScreenRows=\(onScreen.count) " +
-                    "candidateRows=\(candidates.count) rowLimit=\(rowLimit) sampleLimit=\(sampleLimit) " +
-                    "truncated=\(all.count > rowLimit || onScreen.count > rowLimit || candidates.count > sampleLimit || !canContinue()) " +
-                    "freshLists=true atomic=false authorizationUse=none")
+                let candidateSampleTruncated = candidateRowsLogged < candidates.count
+                log("Stage evidence foreground CG phase=\(phase) allSnapshot={\(allAccounting.diagnostic)} " +
+                    "onScreenSnapshot={\(onScreenAccounting.diagnostic)} " +
+                    "candidateRows=\(candidates.count) candidateRowsLogged=\(candidateRowsLogged) " +
+                    "candidateSampleTruncated=\(candidateSampleTruncated) freshLists=true atomic=false authorizationUse=none")
             } else {
-                log("Stage evidence foreground CG phase=\(phase) status=onScreenUnavailable allRows=\(all.count) " +
-                    "rowLimit=\(rowLimit) truncated=\(all.count > rowLimit) freshLists=false atomic=false authorizationUse=none")
+                log("Stage evidence foreground CG phase=\(phase) allSnapshot={\(allAccounting.diagnostic)} " +
+                    "status=onScreenUnavailable freshLists=false atomic=false authorizationUse=none")
             }
 
             // Attribute every exact member ID exposed by AX, independently.
             // PID equality, bounds, visibility and Space are never membership evidence.
-            let ownerRows = boundedAll
-                .filter { stripIDs.contains($0.id) }
-                .map(\.ownerRow)
-            let ownerRowsByID = Dictionary(grouping: ownerRows, by: \.id)
+            let ownerRows = ownerRowsByID.values.flatMap { $0 }
             let ownerPIDs = Set(ownerRows.compactMap(\.pid))
             let processCandidates: [StageEvidenceProcessCandidate]
             if canContinue(), !ownerPIDs.isEmpty {
@@ -954,26 +992,30 @@ final class MacStage {
             for id in ownerIDs {
                 guard canContinue() else { break }
                 mappedOwnerIDs += 1
-                switch StageEvidencePolicy.ownerMatch(for: id, rows: ownerRowsByID[id] ?? [],
-                                                      snapshotComplete: all.count <= rowLimit) {
+                let matchingRows = ownerRowsByID[id] ?? []
+                switch StageEvidencePolicy.ownerMatch(for: id, rows: matchingRows,
+                                                      snapshotComplete: allAccounting.scanComplete) {
                 case .missing:
                     log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=noCGRow " +
-                        "cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                        "snapshot={\(allAccounting.diagnostic)} stageGroupContinuity=unproven authorizationUse=none")
                 case .ambiguous(let matches):
                     log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=ambiguousCGRows " +
-                        "matches=\(matches) cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                        "matches=\(matches) snapshot={\(allAccounting.diagnostic)} " +
+                        "stageGroupContinuity=unproven authorizationUse=none")
                 case .ownerPIDUnavailable(let row):
                     log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=ownerPIDUnavailable " +
-                        "\(row.diagnostics) cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                        "\(row.diagnostics) snapshot={\(allAccounting.diagnostic)} " +
+                        "stageGroupContinuity=unproven authorizationUse=none")
                 case .incompleteSnapshot(let matches):
-                    let observed = (ownerRowsByID[id] ?? []).map(\.diagnostics).joined(separator: ";")
-                    log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=boundedSnapshotIncomplete " +
-                        "observedMatches=\(matches) matchingRows=\(observed) cgSnapshotTruncated=true " +
+                    let observed = matchingRows.map(\.diagnostics).joined(separator: ";")
+                    log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=postCopyScanIncomplete " +
+                        "observedMatches=\(matches) matchingRows=\(observed) snapshot={\(allAccounting.diagnostic)} " +
                         "stageGroupContinuity=unproven authorizationUse=none")
                 case .unique(let row):
                     guard let ownerPID = row.pid else {
                         log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=ownerPIDUnavailable " +
-                            "\(row.diagnostics) cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                            "\(row.diagnostics) snapshot={\(allAccounting.diagnostic)} " +
+                            "stageGroupContinuity=unproven authorizationUse=none")
                         continue
                     }
                     let identity = StageEvidencePolicy.processIdentity(for: ownerPID, candidates: processCandidates)
@@ -990,16 +1032,16 @@ final class MacStage {
                         identityDescription = fields.joined(separator: " ")
                     }
                     log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=uniqueCGRow " +
-                        "\(row.diagnostics) \(identityDescription) " +
-                        "cgSnapshotTruncated=false stageGroupContinuity=unproven authorizationUse=none")
+                        "\(row.diagnostics) \(identityDescription) snapshot={\(allAccounting.diagnostic)} " +
+                        "stageGroupContinuity=unproven authorizationUse=none")
                 }
             }
             log("Stage evidence strip owner summary phase=\(phase) ids=\(ownerIDs) " +
-                "mapped=\(mappedOwnerIDs) truncated=\(mappedOwnerIDs != ownerIDs.count) " +
-                "cgRows=\(all.count) scanned=\(boundedAll.count) cgSnapshotTruncated=\(all.count > rowLimit) " +
-                "stageGroupContinuity=unproven authorizationUse=none")
+                "mapped=\(mappedOwnerIDs) ownerIDReportingTruncated=\(mappedOwnerIDs != ownerIDs.count) " +
+                "snapshot={\(allAccounting.diagnostic)} stageGroupContinuity=unproven authorizationUse=none")
         } else {
-            log("Stage evidence foreground CG phase=\(phase) status=unavailable authorizationUse=none")
+            log("Stage evidence foreground CG phase=\(phase) status=unavailable acquisitionBounded=false " +
+                "materializationBounded=false authorizationUse=none")
             let ownerIDs = stripIDs.sorted()
             var reportedOwnerIDs = 0
             for id in ownerIDs {
@@ -1008,7 +1050,7 @@ final class MacStage {
                 log("Stage evidence strip owner phase=\(phase) id=\(id) mapping=cgSnapshotUnavailable authorizationUse=none")
             }
             log("Stage evidence strip owner summary phase=\(phase) ids=\(ownerIDs) " +
-                "reported=\(reportedOwnerIDs) truncated=\(reportedOwnerIDs != ownerIDs.count) " +
+                "reported=\(reportedOwnerIDs) ownerIDReportingTruncated=\(reportedOwnerIDs != ownerIDs.count) " +
                 "cgSnapshotAvailable=false stageGroupContinuity=unproven authorizationUse=none")
         }
         let afterPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -1172,8 +1214,9 @@ final class MacStage {
             ProcessInfo.processInfo.systemUptime < deadline && spaces.current() == space &&
                 activeAXObservation() == observation
         }
-        let all = safe() ? evidenceCGRows() : nil
-        let rows = all?.filter { tracked.contains($0.id) }
+        let snapshot = safe() ? evidenceCGRows() : nil
+        let rows = snapshot?.rows.filter { tracked.contains($0.id) }
+        let scannedRows = snapshot?.materializedRows ?? 0
         var ax: [WindowID: StripEvidenceAXWindow] = [:]
         var launch: [WindowID: Date] = [:]
         for id in tracked.intersection(priority).sorted() + tracked.subtracting(priority).sorted() {
@@ -1181,11 +1224,11 @@ final class MacStage {
             if matches.count == 1, let row = matches.first, let pid = row.pid {
                 launch[id] = NSRunningApplication(processIdentifier: pid)?.launchDate
             }
-            guard safe(), let all, matches.count == 1, let row = matches.first else {
+            guard safe(), let snapshot, matches.count == 1, let row = matches.first else {
                 log("Strip evidence AX phase=\(phase) id=\(id) status=CGOrBudgetOrAuthorizationUnavailable")
                 continue
             }
-            let (mapped, status) = evidenceAXWindow(row, all: all, useSPI: useSPI,
+            let (mapped, status) = evidenceAXWindow(row, all: snapshot.rows, useSPI: useSPI,
                                                     phase: phase, log: log, safe: safe)
             if let mapped { ax[id] = mapped }
             let frame = mapped?.frame.map { [$0.x, $0.y, $0.width, $0.height] }
@@ -1201,7 +1244,10 @@ final class MacStage {
         log("Strip evidence sample phase=\(phase) startUptime=\(start) endUptime=\(end) " +
             "elapsed=\(end-start) budget=\(budget) budgetExceeded=\(end > deadline) " +
             "observationClean=\(clean) tracked=\(tracked.sorted()) cgAvailable=\(rows != nil) " +
-            "CGrows=\(String(describing: rows?.map { $0.diagnostics }))")
+            "rawRowsReturned=\(snapshot?.rawRowsReturned.description ?? "unavailable") " +
+            "materializedRows=\(snapshot?.materializedRows.description ?? "unavailable") " +
+            "scannedRows=\(scannedRows) acquisitionBounded=false materializationBounded=false " +
+            "downstreamTruncated=false CGrows=\(String(describing: rows?.map { $0.diagnostics }))")
         return StripEvidenceSample(rows: rows, ax: ax, processLaunch: launch, tracked: tracked,
                                    started: start, ended: end, observationClean: clean)
     }
@@ -1258,15 +1304,23 @@ final class MacStage {
         let start = ProcessInfo.processInfo.systemUptime
         let deadline = start + 0.8
         let activeBefore = spaces.current()
-        guard canContinue(), activeBefore == expectedSpace, let rows = evidenceCGRows() else {
-            log("Stage evidence inventory phase=\(phase) status=unavailable stageGroupContinuity=unproven authorizationUse=none")
+        guard canContinue(), activeBefore == expectedSpace, let snapshot = evidenceCGRows() else {
+            log("Stage evidence inventory phase=\(phase) status=unavailable acquisitionBounded=false materializationBounded=false stageGroupContinuity=unproven authorizationUse=none")
             return
         }
-        let rowLimit = 2048
+        let postCopyInventoryLimit = 2048
+        let rows = snapshot.rows
+        let scannedRows = min(rows.count, postCopyInventoryLimit)
+        let accounting = StageEvidenceCGSnapshotAccounting(
+            rawRowsReturned: snapshot.rawRowsReturned,
+            materializedRows: snapshot.materializedRows,
+            scannedRows: scannedRows,
+            postCopyProcessingLimit: postCopyInventoryLimit
+        )
         let regularPIDs = Set(NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular
         }.map(\.processIdentifier))
-        let eligible = rows.prefix(rowLimit).filter { row in
+        let eligible = rows.prefix(postCopyInventoryLimit).filter { row in
             guard let pid = row.pid, pid != ownPID, regularPIDs.contains(pid),
                   row.layer == 0, row.frame?.isUsable == true else { return false }
             return row.id != 0 && !represented.contains(row.id)
@@ -1289,10 +1343,13 @@ final class MacStage {
         }
         let activeAfter = spaces.current()
         let bracketMatches = canContinue() && activeBefore == expectedSpace && activeAfter == expectedSpace
-        let truncated = rows.count > rowLimit || selection.truncated || sampled.count != selection.selected.count
-        log("Stage evidence inventory summary phase=\(phase) rows=\(rows.count) scanned=\(min(rows.count, rowLimit)) " +
+        let inventorySelectionTruncated = selection.truncated
+        let inventorySampleTruncated = sampled.count != selection.selected.count
+        let truncated = accounting.downstreamTruncated || inventorySelectionTruncated || inventorySampleTruncated
+        log("Stage evidence inventory summary phase=\(phase) snapshot={\(accounting.diagnostic)} " +
             "represented=\(represented.sorted()) eligibleUnique=\(selection.total) ambiguousIDs=\(ambiguous) " +
-            "selected=\(selection.selected) sampled=\(sampled) truncated=\(truncated) bracketMatches=\(bracketMatches) " +
+            "selected=\(selection.selected) sampled=\(sampled) inventorySelectionTruncated=\(inventorySelectionTruncated) " +
+            "inventorySampleTruncated=\(inventorySampleTruncated) truncated=\(truncated) bracketMatches=\(bracketMatches) " +
             "scope=regularLayerZeroUsableBounds metadataOnly=true stageGroupContinuity=unproven authorizationUse=none")
     }
 
@@ -1308,16 +1365,32 @@ final class MacStage {
             log("Stage evidence WM CG summary phase=\(phase) status=unavailable authorizationUse=none")
             return
         }
-        guard let all = evidenceCGRows(), canContinue(), spaces.current() == expectedSpace,
+        guard let allSnapshot = evidenceCGRows(), canContinue(), spaces.current() == expectedSpace,
               ProcessInfo.processInfo.systemUptime < deadline,
-              let onScreen = evidenceCGRows(options: [.optionOnScreenOnly, .excludeDesktopElements]) else {
-            log("Stage evidence WM CG summary phase=\(phase) status=unavailableOrBudget authorizationUse=none")
+              let onScreenSnapshot = evidenceCGRows(options: [.optionOnScreenOnly, .excludeDesktopElements]) else {
+            log("Stage evidence WM CG summary phase=\(phase) status=unavailableOrBudget acquisitionBounded=false materializationBounded=false authorizationUse=none")
             return
         }
-        let rowLimit = 2048
+        let postCopyWindowManagerLimit = 2048
         let detailLimit = 48
-        let candidates = all.prefix(rowLimit).filter { $0.pid == pid }
-        let screenIDs = Set(onScreen.prefix(rowLimit).filter { $0.pid == pid }.map(\.id))
+        let allRows = allSnapshot.rows
+        let onScreenRows = onScreenSnapshot.rows
+        let allScannedRows = min(allRows.count, postCopyWindowManagerLimit)
+        let onScreenScannedRows = min(onScreenRows.count, postCopyWindowManagerLimit)
+        let allAccounting = StageEvidenceCGSnapshotAccounting(
+            rawRowsReturned: allSnapshot.rawRowsReturned,
+            materializedRows: allSnapshot.materializedRows,
+            scannedRows: allScannedRows,
+            postCopyProcessingLimit: postCopyWindowManagerLimit
+        )
+        let onScreenAccounting = StageEvidenceCGSnapshotAccounting(
+            rawRowsReturned: onScreenSnapshot.rawRowsReturned,
+            materializedRows: onScreenSnapshot.materializedRows,
+            scannedRows: onScreenScannedRows,
+            postCopyProcessingLimit: postCopyWindowManagerLimit
+        )
+        let candidates = allRows.prefix(postCopyWindowManagerLimit).filter { $0.pid == pid }
+        let screenIDs = Set(onScreenRows.prefix(postCopyWindowManagerLimit).filter { $0.pid == pid }.map(\.id))
         var sampled = 0
         for row in candidates.prefix(detailLimit) {
             guard canContinue(), spaces.current() == expectedSpace,
@@ -1329,9 +1402,11 @@ final class MacStage {
         }
         let bracketMatches = canContinue() && spaces.current() == expectedSpace &&
             cachedPID == pid && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
-        log("Stage evidence WM CG summary phase=\(phase) pid=\(pid) allRows=\(all.count) " +
-            "onScreenRows=\(onScreen.count) ownerCandidates=\(candidates.count) sampled=\(sampled) " +
-            "truncated=\(all.count > rowLimit || onScreen.count > rowLimit || sampled < candidates.count) " +
+        let detailSampleTruncated = sampled < candidates.count
+        let downstreamTruncated = allAccounting.downstreamTruncated || onScreenAccounting.downstreamTruncated
+        log("Stage evidence WM CG summary phase=\(phase) pid=\(pid) allSnapshot={\(allAccounting.diagnostic)} " +
+            "onScreenSnapshot={\(onScreenAccounting.diagnostic)} ownerCandidates=\(candidates.count) sampled=\(sampled) " +
+            "detailSampleTruncated=\(detailSampleTruncated) downstreamTruncated=\(downstreamTruncated) " +
             "bracketMatches=\(bracketMatches) startUptime=\(start) endUptime=\(ProcessInfo.processInfo.systemUptime) " +
             "atomic=false groupAssociation=unknown stageGroupContinuity=unproven authorizationUse=none")
     }

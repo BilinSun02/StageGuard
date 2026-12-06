@@ -823,6 +823,47 @@ let largeInventory = StageEvidencePolicy.inventorySelection(
 check(largeInventory.total == 28 && largeInventory.selected == Array(3...18).map(UInt32.init) &&
       largeInventory.truncated, "unrepresented inventory has independent deterministic cap")
 
+// SG-HOLD-NATIVE-07: the post-copy limit does not bound either upstream step.
+let cappedCGAccounting = StageEvidenceCGSnapshotAccounting(
+    rawRowsReturned: 3_100, materializedRows: 3_000, scannedRows: 2_048,
+    postCopyProcessingLimit: 2_048)
+check(cappedCGAccounting.rawRowsReturned == 3_100 &&
+      cappedCGAccounting.materializedRows == 3_000 &&
+      cappedCGAccounting.scannedRows == 2_048,
+      "CG accounting distinguishes raw rows, materialized rows, and scanned rows")
+check(!cappedCGAccounting.acquisitionBounded && !cappedCGAccounting.materializationBounded,
+      "post-copy processing cap explicitly does not bound CG acquisition or materialization")
+check(cappedCGAccounting.downstreamTruncated && !cappedCGAccounting.scanComplete,
+      "unscanned materialized rows mark downstream truncation and an incomplete snapshot")
+check(cappedCGAccounting.diagnostic.contains("acquisitionBounded=false") &&
+      cappedCGAccounting.diagnostic.contains("materializationBounded=false") &&
+      cappedCGAccounting.diagnostic.contains("downstreamTruncated=true"),
+      "CG accounting diagnostic states both unbounded upstream stages and downstream truncation")
+let rawRowsExceedLimitButMaterializedRowsDoNot = StageEvidenceCGSnapshotAccounting(
+    rawRowsReturned: 2_500, materializedRows: 2_000, scannedRows: 2_000,
+    postCopyProcessingLimit: 2_048)
+check(rawRowsExceedLimitButMaterializedRowsDoNot.scanComplete &&
+      !rawRowsExceedLimitButMaterializedRowsDoNot.downstreamTruncated,
+      "raw-row count alone does not falsely mark a fully scanned materialized snapshot truncated")
+let interruptedCGAccounting = StageEvidenceCGSnapshotAccounting(
+    rawRowsReturned: 100, materializedRows: 90, scannedRows: 40,
+    postCopyProcessingLimit: 2_048)
+check(interruptedCGAccounting.downstreamTruncated && !interruptedCGAccounting.scanComplete,
+      "early downstream scan termination remains incomplete even below the nominal cap")
+let uncappedCGAccounting = StageEvidenceCGSnapshotAccounting(
+    rawRowsReturned: 12, materializedRows: 10, scannedRows: 10)
+check(uncappedCGAccounting.scanComplete && !uncappedCGAccounting.downstreamTruncated &&
+      uncappedCGAccounting.diagnostic.contains("postCopyProcessingLimit=none"),
+      "a full downstream scan reports no truncation when no post-copy limit applies")
+let accountingOwnerRow = StageEvidenceCGOwnerRow(id: 88, pid: 900, layer: 0,
+                                                  frame: nil, alpha: 1, onScreen: true)
+check(StageEvidencePolicy.ownerMatch(for: 88, rows: [accountingOwnerRow],
+      snapshotComplete: cappedCGAccounting.scanComplete) == .incompleteSnapshot(matches: 1),
+      "post-copy truncation preserves incomplete-snapshot owner refusal")
+check(StageEvidencePolicy.ownerMatch(for: 88, rows: [accountingOwnerRow],
+      snapshotComplete: rawRowsExceedLimitButMaterializedRowsDoNot.scanComplete) == .unique(accountingOwnerRow),
+      "complete materialized scan preserves exact-ID owner matching despite larger raw count")
+
 // Exact-ID CG owner attribution is diagnostic only and has explicit
 // missing, ambiguous, owner-PID-unavailable, and incomplete-snapshot outcomes.
 let ownerRow = StageEvidenceCGOwnerRow(id: 51, pid: 900, layer: 0,
