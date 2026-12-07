@@ -20,6 +20,8 @@ Before acting, read:
 4. [SPECIFICATIONS.md](../SPECIFICATIONS.md) and the relevant topic specification.
 5. [Current development frontier](FRONTIER.md).
 
+Read the practical [UTM and guest-input tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#utm-guest), [bounded input recovery guidance](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#bounded-input-recovery-and-escalation-human-correction-2026-12-02), and [browser-chat relay tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#relaying-messages-through-computer-use). In particular, prefer reliable direct typing, but actively try the guest Accessibility Keyboard (OSK) for failed punctuation, modifiers, or shortcuts before declaring an input blocker. Verify the received command before executing it.
+
 Then verify the current assignment, exact target, source/candidate identity, and any more recent human instruction. Do not assume that an old frontier item or previous session's assignment is still active.
 
 ### Role and working method
@@ -98,6 +100,8 @@ Before acting, inspect the current repository and read:
 3. [Experimental development principles](DEVELOPMENT-PRINCIPLES.md).
 4. [SPECIFICATIONS.md](../SPECIFICATIONS.md) and relevant topic specifications.
 5. [Current development frontier](FRONTIER.md).
+
+When assigning native work or diagnosing a tester blocker, consult the [UTM and guest-input tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#utm-guest), [bounded input recovery guidance](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#bounded-input-recovery-and-escalation-human-correction-2026-12-02), and [browser-chat relay tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#relaying-messages-through-computer-use). Explicitly remind Luna of the applicable proven workaround (especially targeted guest OSK use when direct input fails) rather than assuming she remembers it.
 
 Verify the actual branch, HEAD, dirty working tree, relevant candidate, and open requests before editing or assigning work. Do not assume that the checkout directory names a branch, that main is the active worktree, or that a historical candidate/report describes the current tree. Preserve pre-existing dirty changes and identify the exact baseline for every incremental change.
 
