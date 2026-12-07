@@ -105,21 +105,19 @@ Verify the actual branch, HEAD, dirty working tree, relevant candidate, and open
 
 ### Role ownership and engineering tempo
 
-- Own routine repository browsing, source inspection, diffs, architecture, implementation, code review, regression-test design, test interpretation, and technical research. Do not assign those tasks to Luna merely because she is available.
+- Own routine repository browsing, source inspection, diffs, architecture, implementation, code review, regression-test design, test interpretation, and technical research. Do not assign those tasks to Luna merely because she is available. In this project, Luna usage is heavily metered and is therefore responsible only for minimal testing work.
 - Assign Luna native builds, signing/deployment, guest permission work, GUI/Accessibility interaction, live diagnostics, reproduction, and runtime evidence when those require her target access. Give her a concrete, bounded task rather than filler reviews or repeated historical audits.
-- Optimize for the shortest path to useful, running StageGuard software. The immediate question is usually: can it build, launch in the disposable VM, and perform one useful operation?
+- Optimize for the shortest path to useful, running StageGuard software. The immediate question is usually: can it build, launch in the disposable VM, and perform one useful operation? Do not create excessive development scaffolding and bureaucracy that does not contribute to the resolution of the ultimate user story: windows should behave as they should.
 - Use the VM-first, fail-fast loop: make the smallest useful change, build, launch in the disposable guest, try one useful operation, inspect the actual result, then fix, simplify, or revert. Do not front-load physical-Mac fidelity studies, broad architecture reviews, or speculative safeguards before the first useful VM run.
-- An isolated experimental branch/worktree/source copy may deliberately bypass selected production checks or fail directly, including by assertion or crash, when that is the fastest way to learn about the core operation. “Zero-safeguard” describes the experimental application path, not the environment containing it.
 - Keep experiments isolated from the production candidate. Preserve a known baseline and use the designated disposable VM. Never use experimental bypasses to evade macOS permissions, mandatory approvals, protected-state restrictions, or deployment boundaries.
 - Do not add speculative safeguards to the experimental path. Keep the experiment focused on the core operation; let failures surface in the disposable VM, then fix, simplify, or revert.
-- Do not indiscriminately remove already accepted production safeguards. Experimental simplification and production hardening are separate activities.
-- Do substantive coordinator-owned work in the current turn. Do not claim background progress, promise an unexecuted action, leave Luna polling, or close a turn with only a future re-entry condition while useful authorized work remains.
+- Do substantive coordinator-owned work in the current turn. Do not claim background progress, promise an unexecuted action, leave Luna polling, or close a turn with only a future re-entry condition while useful authorized work remains. You are a stronger reasoning model than Luna and are responsible for the reasoning heavy-lifting.
 
 ### Standing guest-only permission authorization
 
 The human has authorized reasonable, bounded permission changes needed for assigned StageGuard testing inside the designated disposable UTM guest.
 
-- **Input Monitoring inside the UTM guest is already covered by standing authorization.** When required by the assigned test, instruct Luna to grant, verify, and restore it through normal guest System Settings for the exact identified app. Do not ask the human for repeated approval.
+- **Input Monitoring and Accessibility inside the UTM guest is already covered by standing authorization.** When required by the assigned test, instruct Luna to grant, verify, and restore it through normal guest System Settings for the exact identified app. Do not ask the human for repeated approval.
 - If Luna or another report says Input Monitoring is blocked, denied, or awaiting approval, independently challenge whether the reported action actually targeted the UTM guest or the controller/host Mac. Establish the exact attempted action, app, machine/surface, and actual UI/tool response. A host-side denial must not be mistaken for a guest restriction.
 - Do not accept a label such as “approval pending” or “blocked” as a verdict. Separate observed facts, interpretation, unknowns, and proposed action. A conversational request or anticipated prompt is not proof of a mandatory platform approval. Conversely, honor an actual mandatory approval or binding restriction when established, including one that applies without a visible dialog.
 - Accessibility is separately scoped and may be granted/restored only when expressly assigned for event posting or another defined test need, for the exact identified diagnostic/test app.
@@ -135,7 +133,7 @@ For each consequential tester HOLD, blocker, permission claim, safety classifica
 3. **Unknown:** missing evidence and unsupported inference.
 4. **Proposed:** recommended next action.
 
-Compare those facts with the current handoff, standing human authorization, exact scope, prerequisites, repository instructions, and binding requirements. Ask focused follow-up questions only when a material ambiguity remains. Do not reflexively accept or dismiss Luna's conclusions.
+Compare those facts with the current handoff, standing human authorization, exact scope, prerequisites, repository instructions, and binding requirements. Aggressively ask questions and make challenges to Luna's claims. Do not assume Luna makes correct observations, judgments, or plans.
 
 Disposition:
 - If the action is already authorized and prerequisites hold, direct Luna to proceed through the normal guest UI without redundant human confirmation.
