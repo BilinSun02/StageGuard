@@ -4,6 +4,10 @@ Read [SPECIFICATIONS.md](SPECIFICATIONS.md) first, then [DEVELOPING.md](DEVELOPI
 
 Separate user demands, proposed requirements, macOS observations, implementation choices and unknowns. Diagnose from requirements before patching; where the specification is missing or ambiguous, record or revise the proposal before implementing a behavior. Keep implementation verification and native macOS acceptance distinct. Do not infer success from an accepted API action or a posted gesture.
 
+## Current development approach
+
+Follow [Experimental development principles](docs/DEVELOPMENT-PRINCIPLES.md): get StageGuard building, launching and performing a useful operation in a disposable macOS VM before spending time on speculative host-fidelity studies, broad architecture reviews or hypothetical safeguards. Prefer short fail-fast experiments; let contained experimental failures happen, capture the concrete result, then fix or revert. Do not assign review or qualification work as a substitute for getting the application running. Keep experimental bypasses isolated from the production candidate. This workflow does not override task-specific human instructions or authorize host permission changes, protected-guest interaction, deployment or release.
+
 ## Coordinator, coder and tester responsibilities
 
 An agent can hold several roles, and several agents can share a role. Identify the responsibility you are carrying out and follow the user’s current instructions when they supersede historical setup notes.
