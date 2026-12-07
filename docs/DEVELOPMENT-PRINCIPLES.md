@@ -42,20 +42,11 @@ The minimum containment remains:
 
 Within a task that explicitly assigns work in the disposable VM, routine reversible edits, builds, launches and retries are part of the experiment; they should not require a new approval for every iteration. Stop and seek direction when the next action crosses the task's environment, permission, guest-interaction or deployment boundary.
 
-## Safeguards should earn their complexity
+## Keep the experiment simple
 
-Do not add a safeguard merely because a failure or race can be imagined. First ask whether a small contained experiment can establish whether the condition occurs and whether it matters.
+Do not add speculative safeguards to the experimental path. Keep it focused on the core operation; let failures surface in the disposable VM, capture what happened, then fix, simplify, or revert.
 
-Add or retain defensive complexity when it is justified by one or more of:
-
-- A reproducible failure or observed failure mode.
-- An explicit user requirement or necessary product invariant.
-- A documented platform contract that the implementation must satisfy.
-- A credible high-consequence failure that cannot reasonably be explored by allowing it to occur in the disposable environment.
-
-Prefer the smallest effective response. Do not turn every discovered edge case into a new general framework. Keep speculative protections out of the critical path to the first working operation.
-
-This is a development-priority rule, not a direction to remove already accepted production safeguards indiscriminately. Experimental simplification and production hardening are separate activities.
+Experimental simplification and production hardening are separate activities. Do not carry experimental bypasses into the production candidate.
 
 ## Keep experiments separate from production
 
@@ -101,4 +92,4 @@ Ask for the relevant authorization when an experiment needs to cross one of thos
 
 ## Working rule
 
-**Get StageGuard running in the VM. Make it do something useful. Learn from what breaks. Add complexity only when reality, requirements or consequences justify it.**
+**Get StageGuard running in the VM. Make it do something useful. Learn from what breaks.**
