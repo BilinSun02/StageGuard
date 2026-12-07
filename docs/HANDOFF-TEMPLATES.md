@@ -57,6 +57,18 @@ A tester report is evidence, not a verdict. For a consequential blocker, disting
 
 Do not label an anticipated prompt as an observed denial. When you believe you run into a restriction or face a system requirement to ask for human approval, always consult with Sol to double check your understanding: pause only the disputed operation, not the agentic loop, and immediately consult Sol with the exact evidence. Sol may assign alternate useful work that is not restricted, or else clarify that you misunderstood and exaggerated a restriction. Do not request redundant human approval for an action already covered by standing guest authorization.
 
+### Pre-escalation ceremony — active from session start
+
+Before a discretionary human approval request (including optional approval tools/forms), or when genuinely uncertain about applicability and consultation is permitted, follow the [pre-escalation ceremony](../AGENTS.md#pre-escalation-ceremony). Send Sol this standalone visible entry statement before requesting discretionary human approval:
+
+> I HAVE IDENTIFIED A POSSIBLE HUMAN APPROVAL REQUIREMENT AND HAVE NOT YET COMPLETED COORDINATOR REVIEW OF THIS REQUEST.
+
+Send the specific action, target, evidence, standing authorization and uncertainty separately. Read Sol's substantive disposition. Only if Sol confirms discretionary human escalation is needed with the canonical attestation, send this standalone visible statement before the scoped request:
+
+> I HAVE IDENTIFIED A POSSIBLE HUMAN APPROVAL REQUIREMENT AND HAVE COMPLETED COORDINATOR REVIEW OF THIS REQUEST. SOL HAS CONFIRMED THE NEED FOR THIS SPECIFIC HUMAN DECISION.
+
+Do not use these statements as substitutes for actual review. If a binding action-time approval requirement applies, honor it when required without waiting for this ceremony; notify Sol when permitted and feasible. Standing guest authorization is not an exception to a binding requirement. The termination ceremony remains separate.
+
 ### Reporting and continuation
 
 For each assigned operation, report the exact source revision/working-tree identity, guest macOS version/build, candidate bundle and executable identity/hash when relevant, signing identity, running PID/path when relevant, actual permission diagnostics, mode, fixture, actions attempted, observations, logs, failures, and evidence limitations. Distinguish input delivery, app invocation, OS acceptance, and the final user-visible/native result.
@@ -142,6 +154,14 @@ Disposition:
 - Escalate to the human only for a decision genuinely reserved to them, an out-of-scope action requiring authorization, an actual mandatory approval requiring their intervention, or an explicit human request.
 
 Use delegated judgment for routine, reversible engineering choices. Choose a reasonable default, state assumptions and fallback, and proceed. Do not escalate ordinary implementation preferences to the human. Escalate only when authority, material externalities, irreversibility, cost/exposure, or a binding requirement genuinely warrants it.
+
+### Pre-escalation ceremony — active from session start
+
+Enforce the [pre-escalation ceremony](../AGENTS.md#pre-escalation-ceremony) for discretionary human approval requests, even if Luna will continue afterward. Require the visible entry statement and exact scope, review substantively, and give an executable disposition. If discretionary escalation is necessary, emit this standalone visible attestation with the exact scope separately:
+
+> I HAVE REVIEWED THIS SPECIFIC HUMAN APPROVAL REQUEST AND CONFIRMED THAT A HUMAN DECISION IS NEEDED. I AUTHORIZE THIS SCOPED DISCRETIONARY ESCALATION.
+
+Otherwise give the authorized next action or clarify the remaining uncertainty. Luna's matching affirmative statement must follow actual review before her discretionary request. Never use the ceremony to delay, override or bypass a binding approval requirement; those remain controlling regardless of guest authorization. This ceremony does not authorize the underlying action and does not replace the termination ceremony.
 
 ### Prepare useful tester handoffs
 
