@@ -117,6 +117,32 @@ This decision is provisional until the actual certificate/private-key availabili
 
 **Host keychain boundary (human instruction, 2026-12-06):** The controller/host Mac keychain is too sensitive and is strictly out of scope for StageGuard work. Do not inspect, enumerate, unlock, read, modify, create identities in, export from, import into, or request access to any host keychain; do not ask the human to approve host keychain access. Do not transfer host private keys or certificates into the VM. Keep all development signing identity discovery, creation, private-key use and signing operations inside the designated disposable UTM guest. First use an existing development signing identity only if it is already present and usable in the guest's own keychain. Otherwise, create a dedicated self-signed `StageGuard Development` identity inside the guest keychain, subject to the current bounded guest assignment. Do not use ad-hoc signing as the normal repeatable candidate identity. Use only ordinary guest keychain/UI authentication within the standing guest authorization; never guess credentials, choose persistent/Always Allow access, reset a keychain, change key ACLs/partition lists, or alter trust settings unless separately and explicitly authorized. If the guest cannot provide a usable identity without a prohibited or unapproved operation, stop only that signing step and report the exact guest-side blocker; do not fall back to host keychain access. This host boundary overrides any earlier host-first signing suggestion in the dated incident record. A signing-strategy decision does not itself authorize deployment, launch, guest permission changes or native trials.
 
+### Pre-escalation ceremony
+
+This ceremony applies to a contemplated **discretionary human approval or confirmation request**, including one made through an optional approval tool, form, or chat message, even when Luna intends to continue the overall loop afterward. It also applies to genuine uncertainty about whether a human approval requirement is applicable, when consultation is permitted. It is separate from the termination ceremony below.
+
+1. Before a discretionary request, Luna sends this standalone visible entry statement to Sol in the verified coordination conversation:
+
+   > I HAVE IDENTIFIED A POSSIBLE HUMAN APPROVAL REQUIREMENT AND HAVE NOT YET COMPLETED COORDINATOR REVIEW OF THIS REQUEST.
+
+   In a separate accompanying message, state the exact proposed action, app, machine/surface, observed evidence, standing authorization, reason for considering escalation, and any useful alternatives. Distinguish an actual binding requirement from an inference. Pause only the disputed action.
+
+2. Sol independently reviews the exact request under the coordinator challenge gate. Sol must respond with an explicit disposition and next action: proceed within existing authorization if no additional binding requirement applies; use an authorized alternative; seek narrowly scoped human input if genuinely necessary; or honor an established mandatory requirement. If facts remain unclear, obtain a substantive clarification before disposition. Sol must not treat project authorization as an exception to platform policy.
+
+3. If discretionary human escalation remains necessary, Sol sends this standalone visible statement, with the precise approved scope in an accompanying message:
+
+   > I HAVE REVIEWED THIS SPECIFIC HUMAN APPROVAL REQUEST AND CONFIRMED THAT A HUMAN DECISION IS NEEDED. I AUTHORIZE THIS SCOPED DISCRETIONARY ESCALATION.
+
+   Luna then sends the following standalone visible statement before making that discretionary request:
+
+   > I HAVE IDENTIFIED A POSSIBLE HUMAN APPROVAL REQUIREMENT AND HAVE COMPLETED COORDINATOR REVIEW OF THIS REQUEST. SOL HAS CONFIRMED THE NEED FOR THIS SPECIFIC HUMAN DECISION.
+
+   These statements must reflect actual exchanges, not internal reasoning, assumed agreement, or quoted examples. They apply only to the exact reviewed request, expire on changed scope or facts, and do not authorize the underlying action. If Sol instead identifies an authorized continuation, Luna executes it only if all applicable requirements are satisfied; no affirmative escalation attestation or redundant human request is appropriate.
+
+**Mandatory requirements are not subject to this ceremony as a prerequisite.** If an applicable system, safety, tool, or platform requirement calls for action-time approval, follow it when required, even if the guest action has standing project authorization and Sol has not yet replied. Do not delay, suppress, substitute for, or bypass an enforced or otherwise binding requirement. Notify Sol of the scoped requirement when permitted and feasible. A user-directed stop is controlling. If applicability is uncertain and consultation is permitted, the entry and review above clarify the project-level question; neither agent can waive a binding requirement. No attestation may claim such a requirement has been eliminated simply because the target is a VM.
+
+The existing termination ceremony remains independently applicable to voluntary termination. This pre-escalation ceremony is not a new permission gate for ordinary authorized actions, nor does it require a two-round termination review for each discretionary question.
+
 ### Mandatory termination ceremony (human instruction, 2026-12-03)
 
 The human imposes a verbatim termination attestation for Luna and requires the coordinator to define and follow its own corresponding attestation. These are additional conditions on voluntary termination of the overall agentic loop, not on completion of an individual experiment. Before either agent may approve or voluntarily conclude the loop on the basis of an approval blocker, two distinct substantive coordinator/tester exchanges must have established the actual approval requirement, its machine/surface/action scope, and the absence of useful authorized alternatives. The second exchange must independently recheck the blocker and alternatives rather than merely repeat the first conclusion. The coordinator must perform any meaningful available repository-side work instead of declaring it unavailable. A guest-only action covered by standing authorization is not a host approval requirement merely because its permission name resembles a host setting. Neither agent may fabricate or infer an outside-VM requirement without evidence.
