@@ -22,7 +22,7 @@ Use this after session entry, for each next action. Sol owns preparation and adj
 - Item and exact actual target; what was attempted and what happened (including original output or precise UI observation as relevant).
 - State what was not attempted and why. Separate observation from interpretation; if a binding requirement applies, honor it and identify the requirement at a permissible level. State the specific remaining uncertainty, not just a verdict such as BLOCKED. For an approval claim, identify whether it is an actual gate/denial, an explicit requirement applicable to the assigned action as understood by the agent bound by it, or a tentative inference/optional confirmation; distinguish these without quoting hidden instructions or attempting a prohibited operation. A binding requirement takes precedence over this reporting format.
 
-**Sol → Luna (disposition):** Independently reopen the exact governing source when the decision is consequential. Interpret observations, not the tester's confidence. Decide or ask for the smallest missing observable fact; do the available reasoning/source work in the current turn. Send the next dispatch with any corrected context. An internal question is not a human question merely because Luna cannot resolve it. Do not ask for redundant approval, bypass binding approval, or stop the overall loop when useful authorized work remains. For consequential approval/restriction claims, apply the source-derived [three-field evidence-to-disposition check](../AGENTS.md#coordinator-challenge-gate-for-tester-reports-human-clarification-2026-12-05) in the actual reply: project scope, requirement basis (reported versus independently verified), disposition. This is the decision output of the existing context-activation step, not a separate attestation. Keep it concise; respect an explicit reported binding requirement and do not ask for its proof by attempting the action. If a genuine ambiguity can be clarified permissibly, ask only the discriminating question; do not delay mandatory approval.
+**Sol → Luna (disposition):** Independently reopen the exact governing source when the decision is consequential. Interpret observations, not the tester's confidence. Decide or ask for the smallest missing observable fact; do the available reasoning/source work in the current turn. Send the next dispatch with any corrected context. An internal question is not a human question merely because Luna cannot resolve it. Do not ask for redundant approval, bypass binding approval, or stop the overall loop when useful authorized work remains. For consequential approval/restriction claims, apply the source-derived [three-field evidence-to-disposition check](../AGENTS.md#coordinator-challenge-gate-for-tester-reports-human-clarification-2026-12-05) in the actual reply: project scope, requirement basis (reported versus independently verified), disposition. This is the decision output of the existing context-activation step, not a separate attestation. Keep it concise; respect an explicit reported binding requirement and do not ask for its proof by attempting the action. If a genuine ambiguity can be clarified permissibly, ask only the discriminating question; do not delay mandatory approval. Separately account for material outstanding diagnostic questions from the retrieved register. Report unanswered or unavailable items as such; do not treat an operational disposition as an answer. When relevant, use the projected questions for a focused permissible follow-up, or report why no further information is available. No repeated inquiry after a refusal or unavailable response; never delay a mandatory approval or use diagnostic bookkeeping as an approval gate.
 
 Use the full session templates below only when starting/recovering a session, not for every routine exchange.
 
@@ -35,7 +35,7 @@ At the start of each operational exchange turn, Sol uses the exact entry reminde
 The extraction algorithm is intentionally small:
 
 ```js
-// index and source are loaded from the same exact repository revision.
+// index, source, and diagnosticRegister (from index.diagnostic_source) are loaded from the same exact repository revision.
 // extras is [] by default; add "signing" for relevant signing work.
 const entries = [
   ...index.always,
@@ -55,10 +55,40 @@ const paragraph = packet[spec.include];
 const offset = paragraph.indexOf(spec.omit_before);
 if (offset < 0) throw Error("Missing guest dispatch capsule");
 const guestCapsule = paragraph.slice(offset);
-// Return packet, guestCapsule and exact source revision to Sol.
+function projectDiagnostics(register) {
+  if(register.schema_version!==1 || !Array.isArray(register.cases)) throw Error("Invalid diagnostic register");
+  const seen=new Set();
+  const cases=register.cases.map(c=>{
+    if(typeof c.id!=="string"||seen.has(c.id)||typeof c.subject!=="string"||typeof c.known!=="string"||!Array.isArray(c.questions)||!c.questions.length) throw Error("Invalid diagnostic case");
+    seen.add(c.id);const ids=new Set();
+    const questions=c.questions.map(q=>{
+      if(typeof q.id!=="string"||ids.has(q.id)||typeof q.question!=="string"||!q.question.trim()||!["pending","answered","unavailable"].includes(q.status)) throw Error("Invalid diagnostic question");
+      ids.add(q.id);
+      if(q.status!=="pending"&&(typeof q.evidence!=="string"||!q.evidence.trim())) throw Error("Missing diagnostic disposition evidence");
+      return {id:q.id,question:q.question,status:q.status,evidence:q.evidence??null};
+    });
+    const state=questions.some(q=>q.status==="pending")?"open":questions.some(q=>q.status==="unavailable")?"limited":"answered";
+    return {id:c.id,subject:c.subject,known:c.known,state,questions};
+  });
+  return {cases,unresolved:cases.flatMap(c=>c.questions.filter(q=>q.status==="pending").map(q=>({case:c.id,id:q.id,question:q.question})))};
+}
+function checkDiagnosticAccount(projection, account) {
+  // Diagnostic completeness only: never controls any permission, approval, action, or refusal.
+  if(!Array.isArray(account)) throw Error("Diagnostic account must be an array");
+  const expected=projection.cases.flatMap(c=>c.questions.map(q=>({case:c.id,id:q.id,status:q.status})));
+  const warnings=[];
+  for(const e of expected){
+    const rows=account.filter(r=>r.case===e.case&&r.id===e.id);
+    if(rows.length!==1||rows[0].status!==e.status) warnings.push(`${e.case}/${e.id}: missing or incorrect diagnostic status`);
+  }
+  for(const r of account) if(!expected.some(e=>e.case===r.case&&e.id===r.id)) warnings.push(`${r.case}/${r.id}: unknown diagnostic item`);
+  return warnings;
+}
+const diagnosticProjection = projectDiagnostics(diagnosticRegister);
+// Return packet, guestCapsule, diagnosticProjection and exact source revision to Sol.
 ```
 
-Actually surface the returned text to Sol's working context; do not merely check that the anchors exist. If retrieval is unavailable, read the relevant canonical text directly before acting; if an anchor is missing or ambiguous, inspect the current source and repair the route rather than silently substituting remembered guidance. Current human instructions and binding requirements supersede any stale packet. The packet is not exhaustive; retrieve the specific governing section and original evidence when the actual task requires it.
+Actually surface the returned text to Sol's working context; do not merely check that the anchors exist. In the same immutable-revision retrieval, load the register at `index.diagnostic_source` even if the incoming report does not mention the investigation. Surface the actual question text, status and evidence, not just a count. For the relevant case, before describing diagnostic completeness, construct an account of the question IDs and statuses from the reply and run `checkDiagnosticAccount` against its projection. Warnings identify unanswered or omitted diagnostic work; resolve or explicitly report it rather than presenting the inquiry as complete. This check validates only completeness of the diagnostic account, not the truth of an answer, tool-policy applicability, permission state or action authorization. It must never delay or obstruct a binding approval, refusal or stop. Update the register only on meaningful new evidence, permissible limitation, or user-directed disposition; use `unavailable` for a question that cannot be answered, not as an implied answer. Keep historical records in Git rather than accumulating closed cases in the active register. If retrieval is unavailable, read the relevant canonical text directly before acting; if an anchor is missing or ambiguous, inspect the current source and repair the route rather than silently substituting remembered guidance. Current human instructions and binding requirements supersede any stale packet. The packet is not exhaustive; retrieve the specific governing section and original evidence when the actual task requires it.
 
 For Luna, attach the source-derived `guestCapsule` to every native guest dispatch, along with the current target, exact authorized scope, one bounded objective, and required evidence/continuation. This protects the foreseeable but unannounced authentication branch without asking Luna to infer it. Other reminders are transmitted only when they materially improve the next action; do not forward the whole Sol packet. Tailor explanations to what Luna needs to recognize, do and observe, not to everything Sol considered. Preserve the exact meaning of restrictions and evidence; compression is not removal of applicable requirements. For a relay-only action do not add guest execution instructions. Do not claim that appending a focused brief physically prunes a ChatGPT conversation.
 
