@@ -6,6 +6,8 @@ Source: [pinned helper](https://github.com/BilinSun02/StageGuard/blob/1f47f76801
 
 ## Sol → Luna
 
+Before actual delivery, perform the [context activation](../docs/HANDOFF-TEMPLATES.md#context-activation) against the current authorized collaboration revision. The fixed guest capsule is incorporated below in the action-specific procedure; include the current source-derived capsule in the live dispatch rather than trusting this prepared record to remain current. Reconcile any new human instructions or changed UI first.
+
 SG-LIVE-PRESS-17H — complete the already assigned exact helper authorization and, if successful and permitted, run one trial. Activate the unconditional per-action self-reminder before every action. Work only in the verified VMTestBench UTM guest console; no Screen Sharing, no controller app lookup, no host keychain.
 
 17F built the helper; 17G received human action-time approval for the exact Accessibility grant but stopped at an ordinary guest authentication prompt. No failed blank submission was reported. The existing authorization covers this exact guest operation; comply with any actual binding approval or prohibition. Do not assume the grant was completed.

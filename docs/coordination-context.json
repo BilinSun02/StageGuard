@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "source": "AGENTS.md",
+  "always": [
+    {
+      "id": "guest-scope",
+      "prefix": "The human explicitly authorizes Luna to perform reasonable, bounded privilege and permission changes"
+    },
+    {
+      "id": "guest-authentication",
+      "prefix": "**Known guest authentication procedure — mandatory recall check"
+    },
+    {
+      "id": "authentication-report",
+      "prefix": "**Before escalating guest authentication, both agents must consult this section.**"
+    },
+    {
+      "id": "controller-target",
+      "prefix": "- **Computer Use app lookup is controller-local, not guest-local.**"
+    },
+    {
+      "id": "guest-surface",
+      "prefix": "The human's later 2026-12-07 instruction supersedes the earlier Screen Sharing-first policy."
+    },
+    {
+      "id": "input-recovery",
+      "prefix": "**Targeted OSK follow-through"
+    },
+    {
+      "id": "blocker-review",
+      "prefix": "Sol must independently compare the observations with the current handoff, standing human authorization"
+    }
+  ],
+  "additional": {
+    "signing": [
+      {
+        "id": "host-keychain",
+        "prefix": "**Host keychain boundary"
+      }
+    ]
+  },
+  "guest_dispatch": {
+    "include": "guest-authentication",
+    "omit_before": "For an ordinary guest macOS authentication dialog"
+  }
+}

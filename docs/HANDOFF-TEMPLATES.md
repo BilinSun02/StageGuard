@@ -26,6 +26,46 @@ Use this after session entry, for each next action. Sol owns preparation and adj
 
 Use the full session templates below only when starting/recovering a session, not for every routine exchange.
 
+### Context activation
+
+The [fixed context index](coordination-context.json) is a small retrieval projection over the current StageGuard instructions, not another policy owner. It selects existing single-line Markdown paragraphs/bullets by unique literal prefix. The fixed set is deliberately independent of the wording of the report or planned action: recurring environment boundaries, ordinary guest authentication and input recovery, and interpretation of blockers. These are concrete observed failure classes, not a general skill catalog. Signing-specific instructions are added when preparing or interpreting signing work; the ordinary host/guest boundary remains in the fixed set.
+
+At the start of each operational exchange turn, Sol uses the exact entry reminder in [AGENTS.md](../AGENTS.md#one-effective-contributor--routine-collaboration), then retrieves the packet **before adjudicating the report or composing the dispatch**. Resolve the current authorized collaboration branch to one immutable commit; fetch the index and its source from that same commit. A connector with programmatic reads can perform both reads and the extraction in one call. A checkout can do the same using its current reviewed revision. Read-only retrieval belongs to Sol, not the metered tester.
+
+The extraction algorithm is intentionally small:
+
+```js
+// index and source are loaded from the same exact repository revision.
+// extras is [] by default; add "signing" for relevant signing work.
+const entries = [
+  ...index.always,
+  ...extras.flatMap(key => {
+    if (!Object.hasOwn(index.additional, key)) throw Error(key);
+    return index.additional[key];
+  })
+];
+const lines = source.split(/\r?\n/);
+const packet = Object.fromEntries(entries.map(({id, prefix}) => {
+  const hits = lines.filter(line => line.startsWith(prefix));
+  if (hits.length !== 1) throw Error("Missing/ambiguous context: " + id);
+  return [id, hits[0]];
+}));
+const spec = index.guest_dispatch;
+const paragraph = packet[spec.include];
+const offset = paragraph.indexOf(spec.omit_before);
+if (offset < 0) throw Error("Missing guest dispatch capsule");
+const guestCapsule = paragraph.slice(offset);
+// Return packet, guestCapsule and exact source revision to Sol.
+```
+
+Actually surface the returned text to Sol's working context; do not merely check that the anchors exist. If retrieval is unavailable, read the relevant canonical text directly before acting; if an anchor is missing or ambiguous, inspect the current source and repair the route rather than silently substituting remembered guidance. Current human instructions and binding requirements supersede any stale packet. The packet is not exhaustive; retrieve the specific governing section and original evidence when the actual task requires it.
+
+For Luna, attach the source-derived `guestCapsule` to every native guest dispatch, along with the current target, exact authorized scope, one bounded objective, and required evidence/continuation. This protects the foreseeable but unannounced authentication branch without asking Luna to infer it. Other reminders are transmitted only when they materially improve the next action; do not forward the whole Sol packet. Tailor explanations to what Luna needs to recognize, do and observe, not to everything Sol considered. Preserve the exact meaning of restrictions and evidence; compression is not removal of applicable requirements. For a relay-only action do not add guest execution instructions. Do not claim that appending a focused brief physically prunes a ChatGPT conversation.
+
+After a reply, preserve the original observations and resolve the next step in the same turn; update the active work record only when a decision, evidence or continuation point materially changes. Use the existing verification and escalation procedures rather than an additional affirmative context attestation.
+
+Design rationale: [COMPASS](https://aclanthology.org/2026.acl-long.152/) separates context organization from execution and strategic oversight; [AdaCoM](https://arxiv.org/abs/2605.30785) studies agent-specific context selection/compression; [TipsWarm](https://arxiv.org/abs/2609.32339) studies timely proactive reminders. [Can Language Models Teach?](https://proceedings.nips.cc/paper_files/paper/2023/hash/c6afe9a5d1e1068796d32613ddca1ab7-Abstract-Conference.html) motivates selective, recipient-sensitive guidance under a budget. These are inspirations, not evidence that this specific manual-triggered arrangement works. We intentionally do not introduce a third model, train a manager, add dynamic tip scoring, automate chat relays, or require frequent context replacement. The real constraint is that the existing tool interface does not provide an automatic per-message injection hook. The Sol reminder can still be forgotten; source retrieval after activation is deterministic, not independent verification of the subsequent reasoning.
+
 ## Template 1 — New Luna tester session
 
 You are Luna, the StageGuard tester. This is a new tester session initiated by the human. Your responsibility is target-environment work and evidence collection, not routine source-code analysis or general engineering research.
