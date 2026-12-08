@@ -43,5 +43,7 @@
     "include": "guest-authentication",
     "omit_before": "For an ordinary guest macOS authentication dialog"
   },
-  "diagnostic_source": "scratch/coordination-diagnostics.json"
+  "diagnostic_source": "scratch/coordination-diagnostics.json",
+  "undertaking_source": "scratch/coordination-next.md",
+  "checklist_source": "scratch/undertaking-checklist.md"
 }

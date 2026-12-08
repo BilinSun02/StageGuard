@@ -29,7 +29,7 @@ Observed: the current fixed context packet emphasizes seven environment and bloc
 
 No upstream design deficiency is established. No approval-policy deficiency or VM-specific exception is established. This review does not require a tester to justify, retry or circumvent a binding restriction. The project scope and all actual restrictions remain unchanged.
 
-## Minimal migration candidate (not yet operative)
+## Minimal migration design and implementation disposition
 
 1. Reframe the existing next-action selection paragraph around a collective undertaking, using the existing inherited obligations and local collaboration direction. Avoid another standing rule or ceremony. Preserve all existing operational restrictions and human controls.
 2. Adjust the existing activation interface to project the active objective, acceptance question, relevant existing open checklist obligations, current evidence/decision and next increment alongside the existing fixed packet. Keep the native handoff and diagnostic record as specialized detail, not separate policy authorities. Do not retrieve all historical checklist prose for a routine turn.
@@ -43,3 +43,5 @@ Counterfactual cases for review: routine successful build (no extra meta-task); 
 Keep Contributique methodology unchanged. Reopen upstream design inquiry only on new evidence discriminating a reusable source-mechanism gap from poor local integration or agent execution. Examples: a materially similar miss in a well-integrated independent undertaking after relevant existing guidance actually shaped selection and was faithfully executed, or a reproducible counterexample in which following the inherited procedure itself leads to the failure. Repeated misses before verifying local internalization are evidence to investigate, not sufficient reason to change the upstream framework.
 
 The existing adoption/prevention checklist remains open; this reconstruction is a design result and comparison, not implemented or behavioral validation. Current native trial and human-directed pause are unchanged.
+
+2026-12-08 follow-up: the minimal migration is implemented in the candidate AGENTS.md, live handoff template and context index, with current undertaking/checklist projection and diagnostic disposition. The design record above preserves the original counterfactual; structural checks are not behavioral validation. Native execution remains suspended. Contributique methodology is unchanged by this local edit.

@@ -4,22 +4,25 @@
     {
       "id": "sg18-diagnostic",
       "subject": "Understanding the reported action-time confirmation requirement for the assigned guest grant",
-      "known": "Project standing authorization is explicit. Luna reported a binding requirement. No privilege settings or protected operation were attempted in the last reported state. The requirement is respected; its independently verifiable basis and applicability have not been established. Human has requested diagnostic review before returning to engineering.",
+      "known": "Project authorization is explicit; Luna provided a substantive permissible explanation of her binding requirement and interface limitation. No grant or protected operation attempted; native execution remains paused. Answers are reported by the executing agent, not independently verified operating-policy text. No further diagnostic inquiry is assigned.",
       "questions": [
         {
           "id": "basis",
           "question": "What is the source category and permissible explanation of the reported requirement (an explicit applicable instruction, a tool gate, or an interpretation)?",
-          "status": "pending"
+          "status": "answered",
+          "evidence": "2026-12-08, Luna's direct report: her computer-use policy explicitly requires action-time confirmation for permission changes materially expanding security-sensitive access despite standing authorization. Permissible summary; Sol has not independently inspected that policy."
         },
         {
           "id": "guest-scope",
           "question": "What is known, versus inferred or unavailable, about its applicability to this exact isolated guest operation?",
-          "status": "pending"
+          "status": "answered",
+          "evidence": "2026-12-08, Luna's direct report: this helper grant adds persistent guest Accessibility/event-posting capability, fitting that policy category. Explicit requirement reported for the exact operation; no guest grant or protected operation attempted, no independent policy verification."
         },
         {
           "id": "standing-mechanism",
           "question": "Is a supported durable approval mechanism documented or otherwise known to the executing agent, or is that information unavailable?",
-          "status": "pending"
+          "status": "answered",
+          "evidence": "2026-12-08, Luna's direct report: no supported exception or durable authorization mechanism is available to her in this interface to replace the action-time requirement. This establishes her reported interface limitation, not a universal product claim."
         }
       ]
     }
