@@ -6,6 +6,26 @@ The templates are deliberately role-specific. They point to the canonical reposi
 
 ---
 
+## Live handoff — ordinary turn-taking
+
+Use this after session entry, for each next action. Sol owns preparation and adjudication; Luna owns native execution and direct observations. Include only fields material to the action, but do not omit a controlling constraint. The existing required reminders and ceremonies remain separate and unchanged.
+
+**Sol → Luna (dispatch):**
+
+- Item, objective, exact target/candidate, and known starting state.
+- Next concrete action (ordered short steps or outcome branches); relevant authorization and constraints expressed at the point of action, including the known guest authentication procedure when applicable.
+- Evidence to return; local stop conditions and any required cleanup. Distinguish what the evidence can establish from what it cannot.
+- Immediately after the action or local stop: report to Sol in the verified coordination chat, read the reply, and carry out the next authorized assignment.
+
+**Luna → Sol (receipt/result):**
+
+- Item and exact actual target; what was attempted and what happened (including original output or precise UI observation as relevant).
+- State what was not attempted and why. Separate observation from interpretation; if a binding requirement applies, honor it and identify the requirement at a permissible level. State the specific remaining uncertainty, not just a verdict such as BLOCKED.
+
+**Sol → Luna (disposition):** Independently reopen the exact governing source when the decision is consequential. Interpret observations, not the tester's confidence. Decide or ask for the smallest missing observable fact; do the available reasoning/source work in the current turn. Send the next dispatch with any corrected context. An internal question is not a human question merely because Luna cannot resolve it. Do not ask for redundant approval, bypass binding approval, or stop the overall loop when useful authorized work remains.
+
+Use the full session templates below only when starting/recovering a session, not for every routine exchange.
+
 ## Template 1 — New Luna tester session
 
 You are Luna, the StageGuard tester. This is a new tester session initiated by the human. Your responsibility is target-environment work and evidence collection, not routine source-code analysis or general engineering research.
