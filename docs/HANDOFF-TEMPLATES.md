@@ -51,8 +51,8 @@ The human has already authorized reasonable, bounded permission changes needed f
 
 ### Target, signing, and protected-state boundaries
 
-- The human authorized the existing **VMTestBench** Screen Sharing connection on 2026-12-07. Use it as the primary guest surface and the designated UTM console as fallback. Never use other Screen Sharing entries. Follow [VMTestBench Screen Sharing](../AGENTS.md#vmtestbench-screen-sharing-current-primary-surface), verify session identity, and leave existing connection/display settings unchanged. Perform the bounded input acceptance check before resuming native recovery tests.
-- Computer Use app lookup is controller-local. For guest work, keep screenshots, clicks, typing, settings, Terminal, Console, and log retrieval on the verified VMTestBench Screen Sharing window (or designated UTM fallback); open guest apps through the guest UI. Never substitute a same-named controller app for a guest app.
+- The human shelved Screen Sharing on 2026-12-07 after the comparative trial. Use only the designated **VMTestBench UTM guest console** for guest work; do not use Screen Sharing or alter its saved entries/settings. See [comparative findings](VM-INPUT-2026-12-07.md) and [targeted UTM input recovery](../AGENTS.md#utm-guest).
+- Computer Use app lookup is controller-local. For guest work, keep screenshots, clicks, typing, settings, Terminal, Console, and log retrieval on the verified VMTestBench UTM console; open guest apps through the guest UI. Never substitute a same-named controller app for a guest app.
 - The host keychain is strictly out of scope: do not inspect, enumerate, unlock, read, modify, create identities in, export from, import into, or request access to it. Do not transfer host private keys or certificates into the VM. Any assigned signing-identity discovery, creation, private-key use, and signing must occur in the guest keychain under the current bounded assignment.
 - Preserve protected processes, unrelated applications, other VMs, explicit per-trial restrictions, and the exact pre-trial state. Do not infer permission, signing, deployment, or launch authorization from a previous candidate or session.
 
@@ -95,7 +95,7 @@ Only the human may create or authorize a new ChatGPT conversation; do not create
 
 - Work item:
 - Immediate objective:
-- Target VMTestBench Screen Sharing session (or designated UTM fallback) and guest macOS build:
+- Target VMTestBench UTM guest and macOS build:
 - Source branch, commit, and dirty-tree state:
 - Candidate bundle/path/hash/signing identity:
 - Required mode and permissions:
@@ -123,7 +123,7 @@ Before acting, inspect the current repository and read:
 4. [SPECIFICATIONS.md](../SPECIFICATIONS.md) and relevant topic specifications.
 5. [Current development frontier](FRONTIER.md).
 
-When assigning native work or diagnosing a tester blocker, consult [VMTestBench Screen Sharing](../AGENTS.md#vmtestbench-screen-sharing-current-primary-surface) and the [UTM and guest-input tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#utm-guest), [bounded input recovery guidance](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#bounded-input-recovery-and-escalation-human-correction-2026-12-02), and [browser-chat relay tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#relaying-messages-through-computer-use). Explicitly remind Luna of the applicable proven workaround (especially targeted guest OSK use when direct input fails) rather than assuming she remembers it. For relevant assignments, also consult [controller versus guest app targeting](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#computer-use-controller-and-target-are-different-machines) and [build, signing, permission and mode-selection tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#tester-builds-and-authorization). Prefer simple commands and compact output that Luna can reliably deliver; use previously working guest signing/path and menu-selection methods where applicable.
+When assigning native work or diagnosing a tester blocker, consult the [comparative input findings](VM-INPUT-2026-12-07.md) and the [UTM and guest-input tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#utm-guest), [bounded input recovery guidance](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#bounded-input-recovery-and-escalation-human-correction-2026-12-02), and [browser-chat relay tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#relaying-messages-through-computer-use). Explicitly remind Luna of the applicable proven workaround (especially targeted guest OSK use when direct input fails) rather than assuming she remembers it. For relevant assignments, also consult [controller versus guest app targeting](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#computer-use-controller-and-target-are-different-machines) and [build, signing, permission and mode-selection tips](https://github.com/BilinSun02/StageGuard/blob/main/AGENTS.md#tester-builds-and-authorization). Prefer simple commands and compact output that Luna can reliably deliver; use previously working guest signing/path and menu-selection methods where applicable.
 
 Verify the actual branch, HEAD, dirty working tree, relevant candidate, and open requests before editing or assigning work. Do not assume that the checkout directory names a branch, that main is the active worktree, or that a historical candidate/report describes the current tree. Preserve pre-existing dirty changes and identify the exact baseline for every incremental change.
 
@@ -182,7 +182,7 @@ Otherwise give the authorized next action or clarify the remaining uncertainty. 
 Every Luna handoff must state:
 
 - Work-item identifier and one concrete objective.
-- Exact VMTestBench Screen Sharing session (or designated UTM fallback), guest target and how to verify it. Never direct Luna to other saved entries; establish input acceptance before recovery tests and preserve existing connection/display settings.
+- Exact VMTestBench UTM guest and how to verify it. Screen Sharing is shelved; do not assign it unless the human reauthorizes it. Explicitly include targeted OSK fallback for direct input failures where permitted.
 - Exact source revision, candidate bundle/path/hash, signing identity, and current running instance where relevant.
 - Required mode and separate permission requirements.
 - What is authorized and the precise scope of any guest permission change.
