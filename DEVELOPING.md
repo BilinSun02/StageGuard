@@ -1,5 +1,7 @@
 # Contributor onboarding
 
+The [contributor entry](CONTRIBUTING.md) and [integration manifest](contributique.json) establish the work-entry route into [Contributique](https://github.com/BilinSun02/contributique) on published main. Resolve the maintained [scope profile](docs/contributique/scope.json), load the applicable rules and local adaptation, and consult the [undertaking-checklist contract](https://github.com/BilinSun02/contributique/blob/main/docs/undertaking-checklists.md) and branch-local checklist before commit-producing work. This file owns StageGuard-specific technical workflow, not shared contributor methodology. See [adoption and validation](docs/contributique/adoption.md).
+
 Start with [SPECIFICATIONS.md](SPECIFICATIONS.md), then read the root demands, derived requirements and open questions. Read [the development frontier](docs/FRONTIER.md) for the current investigation. Specifications are proposals pending review; the frontier and old README are evidence and implementation context, not independent authority for the product.
 
 For the current experiment-first workflow, read [Experimental development principles](docs/DEVELOPMENT-PRINCIPLES.md). The default is VM-first: build, launch, try one useful operation, inspect actual failures, then fix or revert. Do not delay the first useful run for speculative host-fidelity analysis or broad defensive reviews. Keep experimental bypasses isolated; host permissions, protected guest actions and deployment remain separately authorized.

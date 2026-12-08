@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "classifications": {
+    "human-involvement": "humans-involved",
+    "agent-involvement": "coding-agents-involved",
+    "development-stage": "early-prototyping",
+    "cross-project-feedback": "all",
+    "stageguard.deployment-shape": "native-macos-desktop",
+    "stageguard.validation-environment": "macos-native-and-portable-policy",
+    "stageguard.containment-boundary": "disposable-guest-separate-host",
+    "stageguard.contributor-coordination": "owner-directed-coder-tester",
+    "stageguard.input-fidelity": "observed-unreliable-guest-input",
+    "stageguard.publication-shape": "public-repo-isolated-experiments",
+    "stageguard.experimental-policy": "vm-first-fail-fast",
+    "stageguard.data-exposure": "local-window-metadata"
+  },
+  "dimensions": [
+    {
+      "id": "stageguard.deployment-shape",
+      "label": "Local desktop runtime",
+      "description": "Deployment target and effect surface.",
+      "chunks": [
+        {
+          "id": "all",
+          "label": "All local desktop runtime contexts",
+          "parents": []
+        },
+        {
+          "id": "native-macos-desktop",
+          "label": "Native macOS desktop utility with external window-state mutation",
+          "parents": [
+            "all"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stageguard.validation-environment",
+      "label": "Native validation dependency",
+      "description": "OS-sensitive behavior and the tests that can establish it.",
+      "chunks": [
+        {
+          "id": "all",
+          "label": "All native validation dependency contexts",
+          "parents": []
+        },
+        {
+          "id": "macos-native-and-portable-policy",
+          "label": "Portable policy tests plus native macOS runtime and visual oracles",
+          "parents": [
+            "all"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stageguard.containment-boundary",
+      "label": "Experiment containment",
+      "description": "Distinguishes reversible experimental failure from host/user-data consequences.",
+      "chunks": [
+        {
+          "id": "all",
+          "label": "All experiment containment contexts",
+          "parents": []
+        },
+        {
+          "id": "disposable-guest-separate-host",
+          "label": "Disposable guest experiments; host and production are separately gated",
+          "parents": [
+            "all"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stageguard.contributor-coordination",
+      "label": "Contributor coordination",
+      "description": "Evidence and tool access differ between contributors.",
+      "chunks": [
+        {
+          "id": "all",
+          "label": "All contributor coordination contexts",
+          "parents": []
+        },
+        {
+          "id": "owner-directed-coder-tester",
+          "label": "Owner-directed coordinator/coder and separate Computer Use tester",
+          "parents": [
+            "all"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stageguard.input-fidelity",
+      "label": "Mediated input fidelity",
+      "description": "The control channel is not a reliable measurement or input oracle.",
+      "chunks": [
+        {
+          "id": "all",
+          "label": "All mediated input fidelity contexts",
+          "parents": []
+        },
+        {
+          "id": "observed-unreliable-guest-input",
+          "label": "Observed guest text, modifier and gesture delivery failures",
+          "parents": [
+            "all"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stageguard.publication-shape",
+      "label": "Publication and work shape",
+      "description": "Publication, native deployment and release are distinct.",
+      "chunks": [
+        {
+          "id": "all",
+          "label": "All publication and work shape contexts",
+          "parents": []
+        },
+        {
+          "id": "public-repo-isolated-experiments",
+          "label": "Public source repository and branch-isolated experiments",
+          "parents": [
+            "all"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stageguard.experimental-policy",
+      "label": "Experimental development policy",
+      "description": "Focus on useful operations before speculative hardening.",
+      "chunks": [
+        {
+          "id": "all",
+          "label": "All experimental development policy contexts",
+          "parents": []
+        },
+        {
+          "id": "vm-first-fail-fast",
+          "label": "VM-first fail-fast contained native prototyping",
+          "parents": [
+            "all"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "stageguard.data-exposure",
+      "label": "Runtime evidence exposure",
+      "description": "Runtime evidence and public reporting constraints.",
+      "chunks": [
+        {
+          "id": "all",
+          "label": "All runtime evidence exposure contexts",
+          "parents": []
+        },
+        {
+          "id": "local-window-metadata",
+          "label": "Local metadata/outcome logs; avoid unrelated user contents and host secrets",
+          "parents": [
+            "all"
+          ]
+        }
+      ]
+    }
+  ]
+}

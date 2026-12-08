@@ -1,4 +1,8 @@
-# Contributor orientation
+# StageGuard agent additions
+
+Start at [CONTRIBUTING.md](CONTRIBUTING.md) and [contributique.json](contributique.json). Inherit [Contributique AGENTS.md](https://github.com/BilinSun02/contributique/blob/main/AGENTS.md) from published main and select the appropriate role specialization. Resolve the project's strict scope view and applicable shared rules, load the local [standing extension](docs/contributique/standing-rules.md) and branch-local [undertaking checklist](scratch/undertaking-checklist.md) before repository work. The upstream owner supplies the metalesson and Git-object publication mechanics; this file retains StageGuard-specific roles, bench procedures, human-directed coordination requirements and dated evidence. The exact guest authentication procedure below is a required decision-point input, not conversational memory. The adoption does not expand environment authorization or replace binding approvals.
+
+## StageGuard contributor orientation
 
 Read [SPECIFICATIONS.md](SPECIFICATIONS.md) first, then [DEVELOPING.md](DEVELOPING.md) and the relevant topic specifications. Read [the frontier](docs/FRONTIER.md) for the current investigation. The specification set is an initial proposal, not evidence of implemented or verified behavior.
 

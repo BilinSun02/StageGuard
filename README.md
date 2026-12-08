@@ -4,7 +4,7 @@ A small, native Swift menu-bar agent for additive activation under Apple's Stage
 
 ## Contributor documentation
 
-Start with [SPECIFICATIONS.md](SPECIFICATIONS.md) for the project goals and proposed requirements. See [DEVELOPING.md](DEVELOPING.md) for the build and test workflow and [AGENTS.md](AGENTS.md) for roles and handoffs. The [development frontier](docs/FRONTIER.md) tracks experiments and test candidates on their own branches.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) for the Contributique integration and [SPECIFICATIONS.md](SPECIFICATIONS.md) for the project goals and proposed requirements. See [DEVELOPING.md](DEVELOPING.md) for the build and test workflow and [AGENTS.md](AGENTS.md) for roles and handoffs. The [development frontier](docs/FRONTIER.md) tracks experiments and test candidates on their own branches.
 
 ## Build and run
 

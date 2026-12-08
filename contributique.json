@@ -1,0 +1,28 @@
+{
+  "schema_version": 3,
+  "contributique_ref": "main",
+  "paths": {
+    "contributor_entry": "CONTRIBUTING.md",
+    "development_reader": "DEVELOPING.md",
+    "standing_rules": "docs/contributique/standing-rules.md",
+    "trigger_registry": "docs/contributique/checklist-registry.md",
+    "terminology": "docs/contributique/terminology.md",
+    "undertaking_checklist": "scratch/undertaking-checklist.md",
+    "agent_additions": "AGENTS.md",
+    "scope_profile": "docs/contributique/scope.json",
+    "deferred_validation": null
+  },
+  "namespaces": {
+    "standing_rule_prefix": "SG-SR-",
+    "concept_prefix": "stageguard."
+  },
+  "checklist": {
+    "event_patterns": {}
+  },
+  "routing_files": [
+    "CONTRIBUTING.md",
+    "DEVELOPING.md",
+    "AGENTS.md",
+    "docs/contributique/checklist-registry.md"
+  ]
+}
