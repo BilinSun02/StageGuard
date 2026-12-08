@@ -6,7 +6,7 @@ Source: sg-live-press.sh at 1f47f7680120a0ad33134d1bee2ee095d13648e5.
 
 17F tester report: downloaded pinned source, executed the default build, compiled and ad-hoc signed /Users/personal/Downloads/sg-live-press/livepress.app; Terminal printed Built. The targeted OSK-assisted UTM procedure resolved the prior download/build blocker. The helper was not launched.
 
-17G tester report: human answered "Yes, enable it" for the exact new Accessibility grant (local.stageguard.experiment.livepress). Adding the app in guest System Settings triggered a local Privacy & Security account authentication dialog. The tester did not enter a credential; actual grant is not established. Human must complete local authentication. Do not substitute another app or interface to evade it. No runtime result yet.
+17G tester report: human answered "Yes, enable it" for the exact new Accessibility grant (local.stageguard.experiment.livepress). Adding the app in guest System Settings triggered a local Privacy & Security account authentication dialog. The tester did not enter a credential; actual grant is not established. The initial coordinator conclusion that human authentication was necessary was incorrect: the human has reiterated that the designated guest account password is empty. Normal guest authentication consists of leaving the password field empty and submitting Return/Enter, subject to binding tool/platform requirements. No failed blank submission has been reported. See main AGENTS.md, Tester builds and authorization, for the mandatory recall procedure. Do not substitute another app or interface to evade authentication. No runtime result yet.
 
 ## Interpretation of the existing binary
 
