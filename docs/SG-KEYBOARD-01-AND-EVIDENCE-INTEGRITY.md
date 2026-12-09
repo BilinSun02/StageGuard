@@ -14,7 +14,7 @@ Prefer reliable inspected direct text entry when it works. Use the guest Accessi
 
 ## Coordination incident
 
-The human reiterates the existing AGENTS.md preference: use the intended existing Safari browser chat for authorized routine agent relays when MCP messaging repeatedly requires manual approval. Verify conversation identity, attribution and receipt. This is not permission to circumvent approvals or restrictions; honor any required approval on the selected surface. No fresh comparative messaging experiment was reported in SG-KEYBOARD-01.
+The human reiterates the existing AGENTS.md preference: use the intended existing browser chat for authorized routine agent relays when MCP messaging repeatedly requires manual approval. Verify conversation identity, attribution and receipt. This is not permission to circumvent approvals or restrictions; honor any required approval on the selected surface. No fresh comparative messaging experiment was reported in SG-KEYBOARD-01.
 
 ## Evidence correction — SG-CONTROL-POLICY-10
 
