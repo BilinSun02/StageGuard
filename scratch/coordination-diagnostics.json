@@ -25,6 +25,37 @@
           "evidence": "2026-12-08, Luna's direct report: no supported exception or durable authorization mechanism is available to her in this interface to replace the action-time requirement. This establishes her reported interface limitation, not a universal product claim."
         }
       ]
+    },
+    {
+      "id": "screenshot-transfer",
+      "subject": "Narrow VM screenshot delivery without broad host file or scripting access",
+      "known": "User authorized screenshot use but seeks stronger-than-general-file-picker access. Capture works in the executing agent session; independent attachment has not been demonstrated. No screenshot is a prerequisite for the current Observe-only fixture.",
+      "questions": [
+        {
+          "id": "cua-export",
+          "question": "Does the executing interface document a supported way to transfer captured image bytes as a conversation attachment?",
+          "status": "unavailable",
+          "evidence": "SG-SCREENSHOT-01 and follow-up tester reports: getScreenshot/getAXStateAndScreenshot and session-local emitImage are available; no documented direct artifact or chat attachment path. No private storage or workaround attempted. Reported interface limitation, not universal claim."
+        },
+        {
+          "id": "native-utm",
+          "question": "Does the installed UTM release support native screenshot acquisition and does its automatic on-disk image stay current?",
+          "status": "answered",
+          "evidence": "SG-SCREENSHOT-02 reported installed 5.0.9 (132). Release-tag source scripting dictionary and implementation support PNG capture for running Apple VM with open window. Services/UTMVirtualMachine.swift and Services/UTMAppleVirtualMachine.swift show periodic preview refresh, disk save at pause/stop. Installed scripting execution and file transfer untested."
+        },
+        {
+          "id": "clipboard",
+          "question": "Did a system-level screenshot-to-clipboard sequence produce an attachable image through existing CUA?",
+          "status": "answered",
+          "evidence": "SG-SCREENSHOT-04 reported failed delivery and no image after paste; not a universal capability denial. No repeat."
+        },
+        {
+          "id": "narrow-transfer",
+          "question": "Can a separately authorized fixed-function human-configured capture shortcut deliver a current VM image without general host file access?",
+          "status": "pending",
+          "evidence": "Source-level candidate only; no installation, new host grant, script execution or attachment validation. Suspended; no new investigation assigned."
+        }
+      ]
     }
   ]
 }
