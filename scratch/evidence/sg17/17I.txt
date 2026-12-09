@@ -1,0 +1,42 @@
+Live group AXAddToStage / AXPress experiment
+before group=["99:com.apple.maps"] actions=["AXPress", "AXAddToStage"]
+before group=["114:com.apple.textedit", "116:com.apple.textedit"] actions=["AXPress", "AXAddToStage"]
+before group=["59:com.apple.systempreferences"] actions=["AXPress", "AXAddToStage"]
+before group=["91:com.apple.calculator"] actions=["AXPress", "AXAddToStage"]
+before visited=7 candidates=1
+Selected owner=com.apple.calculator ids=[91]
+before add foreground=com.apple.Notes
+before add id=91 bounds={
+    Height = 102;
+    Width = 31;
+    X = 16;
+    Y = 151;
+} onScreen=1
+AXAddToStage returned=0
+after add foreground=com.apple.calculator
+after add id=91 bounds={
+    Height = 408;
+    Width = 230;
+    X = 62;
+    Y = 30;
+} onScreen=1
+after add group=["99:com.apple.maps"] actions=["AXPress", "AXAddToStage"]
+after add group=["114:com.apple.textedit", "116:com.apple.textedit"] actions=["AXPress", "AXAddToStage"]
+after add group=["59:com.apple.systempreferences"] actions=["AXPress", "AXAddToStage"]
+after add group=["117:com.apple.screencontinuity"] actions=["AXPress", "AXAddToStage"]
+after add visited=7 candidates=0
+AXPress not attempted: add failed, exact group no longer exposed, or unexpected foreground.
+Restore Notes activation accepted=true
+final foreground=com.apple.Notes
+final id=91 bounds={
+    Height = 408;
+    Width = 230;
+    X = 62;
+    Y = 30;
+} onScreen=1
+final group=["99:com.apple.maps"] actions=["AXPress", "AXAddToStage"]
+final group=["114:com.apple.textedit", "116:com.apple.textedit"] actions=["AXPress", "AXAddToStage"]
+final group=["59:com.apple.systempreferences"] actions=["AXPress", "AXAddToStage"]
+final group=["117:com.apple.screencontinuity"] actions=["AXPress", "AXAddToStage"]
+final visited=7 candidates=0
+DONE: inspect visible coexistence; API return and CG bounds are not grouping proof.

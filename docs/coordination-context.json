@@ -29,6 +29,10 @@
     {
       "id": "blocker-review",
       "prefix": "Sol must independently compare the observations with the current handoff, standing human authorization"
+    },
+    {
+      "id": "continuation-selection",
+      "prefix": "**Keep one active next action.**"
     }
   ],
   "additional": {

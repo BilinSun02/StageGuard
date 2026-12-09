@@ -88,7 +88,7 @@ const diagnosticProjection = projectDiagnostics(diagnosticRegister);
 function projectUndertaking(handoff,checklist){
   const sections=handoff.split(/^## /m).filter(s=>s.startsWith("Active collective undertaking\n"));
   if(sections.length!==1)throw Error("Missing/ambiguous active undertaking");
-  const fields=["Objective","Acceptance evidence","Current disposition","Next increment","Relevant checklist items"];
+  const fields=["Objective","Acceptance evidence","Current disposition","Suspended increment","Next increment","Relevant checklist items"];
   const vals=Object.fromEntries(fields.map(k=>{const hits=sections[0].split(/\r?\n/).filter(l=>l.startsWith("- "+k+": "));if(hits.length!==1||!hits[0].slice(k.length+4).trim())throw Error("Invalid undertaking field: "+k);return[k,hits[0].slice(k.length+4)]}));
   const ids=vals["Relevant checklist items"].split(",").map(s=>s.trim());
   if(!ids.length||ids.some(x=>!x)||new Set(ids).size!==ids.length)throw Error("Invalid checklist selection");
@@ -100,7 +100,10 @@ function projectUndertaking(handoff,checklist){
     if(!state||!task||task.startsWith("- [x]")!==(state==="closed"))throw Error("Invalid checklist state: "+id);
     return {id,state,source:marker,title:task.slice(6)};
   });
-  return {objective:vals.Objective,acceptance:vals["Acceptance evidence"],disposition:vals["Current disposition"],next:vals["Next increment"],obligations};
+  const next=vals["Next increment"].match(/^(Sol|Luna|Human) — (.+)$/);
+  if(!next)throw Error("Next increment requires explicit owner and action");
+  if(next[1]==="Human"&&!next[2].includes("No meaningful independent work:"))throw Error("Human-only continuation needs a stated collective boundary");
+  return {objective:vals.Objective,acceptance:vals["Acceptance evidence"],disposition:vals["Current disposition"],suspended:vals["Suspended increment"],nextOwner:next[1],next:next[2],obligations};
 }
 const undertakingProjection = projectUndertaking(undertakingHandoff, undertakingChecklist);
 // Return packet, guestCapsule, diagnosticProjection, undertakingProjection and exact source revision to Sol.
@@ -110,7 +113,7 @@ Actually surface the returned text to Sol's working context; do not merely check
 
 For Luna, attach the source-derived `guestCapsule` to every native guest dispatch, along with the current target, exact authorized scope, one bounded objective, and required evidence/continuation. This protects the foreseeable but unannounced authentication branch without asking Luna to infer it. Other reminders are transmitted only when they materially improve the next action; do not forward the whole Sol packet. Tailor explanations to what Luna needs to recognize, do and observe, not to everything Sol considered. Preserve the exact meaning of restrictions and evidence; compression is not removal of applicable requirements. For a relay-only action do not add guest execution instructions. Do not claim that appending a focused brief physically prunes a ChatGPT conversation.
 
-After a reply, preserve the original observations and resolve the next step in the same turn; update the active work record only when a decision, evidence or continuation point materially changes. Use the existing verification and escalation procedures rather than an additional affirmative context attestation.
+After a reply, preserve the original observations and resolve the next step in the same turn; update the active work record when a decision, evidence or continuation point materially changes. The undertaking projection separates a suspended increment (with its prerequisite, or `none`) from the one selected next increment (`Sol — action`, `Luna — action`, or `Human — No meaningful independent work: reason; exact intervention`). On a foreseeable human-only boundary, do the available independent coordinator work in the current turn and prepare a concrete authorized continuation; do not let a blocked operation silently become the whole undertaking. If the mandatory confirmation is due now, honor it without delay; if the interface prevents continuation, leave the exact resumption point and independent work recorded, not a claim that agents are still running. Do not send a different interface or helper to evade a binding approval. The projection is a work-selection aid, not approval enforcement, and its structural checks do not prove agent behavior. Use the existing verification and escalation procedures rather than an additional affirmative context attestation.
 
 Design rationale: [COMPASS](https://aclanthology.org/2026.acl-long.152/) separates context organization from execution and strategic oversight; [AdaCoM](https://arxiv.org/abs/2605.30785) studies agent-specific context selection/compression; [TipsWarm](https://arxiv.org/abs/2609.32339) studies timely proactive reminders. [Can Language Models Teach?](https://proceedings.nips.cc/paper_files/paper/2023/hash/c6afe9a5d1e1068796d32613ddca1ab7-Abstract-Conference.html) motivates selective, recipient-sensitive guidance under a budget. These are inspirations, not evidence that this specific manual-triggered arrangement works. We intentionally do not introduce a third model, train a manager, add dynamic tip scoring, automate chat relays, or require frequent context replacement. The real constraint is that the existing tool interface does not provide an automatic per-message injection hook. The Sol reminder can still be forgotten; source retrieval after activation is deterministic, not independent verification of the subsequent reasoning.
 

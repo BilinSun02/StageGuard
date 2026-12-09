@@ -1,0 +1,7 @@
+Live group AXAddToStage / AXPress experiment
+before group=["99:com.apple.maps"] actions=["AXPress", "AXAddToStage"]
+before group=["114:com.apple.textedit", "116:com.apple.textedit"] actions=["AXPress", "AXAddToStage"]
+before group=["59:com.apple.systempreferences"] actions=["AXPress", "AXAddToStage"]
+before group=["117:com.apple.screencontinuity"] actions=["AXPress", "AXAddToStage"]
+before visited=7 candidates=0
+No permitted exposed group; no action.
