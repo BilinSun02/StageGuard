@@ -56,6 +56,31 @@
           "evidence": "Source-level candidate only; no installation, new host grant, script execution or attachment validation. Suspended; no new investigation assigned."
         }
       ]
+    },
+    {
+      "id": "singleton-evidence-transfer",
+      "subject": "Exact native trial evidence preservation",
+      "known": "Native Observe-only resolution accepted at reported level; external reconstructed transcript differs from authoritative guest artifact. No repeated transfer inquiry assigned.",
+      "questions": [
+        {
+          "id": "label",
+          "question": "Was the first coherent sample labelled incorrectly in the runtime?",
+          "status": "answered",
+          "evidence": "Mechanical extraction from guest line 6013 reported awaitingSecondCoherentSample, waiting, stableSamples=1; source and regression tests agree. Tester acknowledged prior transcription error."
+        },
+        {
+          "id": "integrity",
+          "question": "Is the original guest interval preserved with its reported digest?",
+          "status": "answered",
+          "evidence": "SG-HOLD-EVIDENCE-PRESERVE-01 reports guest-local artifact 18 lines, 4627 bytes, SHA-256 fda74d06f6af4fa83b0e8c365bd7d3e39af90d2160b19cca5127345b8ee841cb matching guest source interval; path recorded in handoff."
+        },
+        {
+          "id": "external-exact",
+          "question": "Can the current interface transfer the exact original bytes without manual transcription?",
+          "status": "unavailable",
+          "evidence": "15 of 18 external reconstructed line fingerprints match; 6013,6014,6018 differ; iSH AX text unavailable, clipboard failed, no new approved route demonstrated. Preserve guest artifact; do not repeat. This does not imply no route could exist."
+        }
+      ]
     }
   ]
 }
