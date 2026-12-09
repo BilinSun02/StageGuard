@@ -32,7 +32,7 @@ On pinned product candidate b475c2fd3546af8767bc45fe727908796b0caa0b, Sol inspec
 - Current disposition: SG18-P/R/R2 completed as reported above. Screenshot of the exact helper's conversational action-time confirmation request remains evidence of a request, not approval or grant. Both trial 17 logs preserved. Source audit found existing deterministic hold-decision evidence coverage; no product change justified from present evidence. Brownfield repair is under review; no claim of native acceptance or durable behavioral improvement.
 - Suspended increment: SG18 exact-helper permission readiness and native trial; requires resolution of the existing action-time confirmation through its prescribed interface and actual permission prerequisites. Do not retry the disputed grant, assume permission, or switch surfaces to evade the requirement. The current human request is not a confirmation response.
 - Next increment: Sol — establish whether the pinned paused product candidate's existing portable policy suite can be run using an available supported checkout and toolchain; if unavailable, retain the precise validation limitation rather than inventing duplicate tests. Preserve the separate SG18 prerequisite.
-- Relevant checklist items: adopt-routing, adopt-scope, adopt-prevention, collaboration-dispatch, adjudication-prevention, diagnostic-retention, continuation-recurrence, continuation-prevention
+- Relevant checklist items: adopt-routing, adopt-scope, adopt-prevention, collaboration-dispatch, adjudication-prevention, diagnostic-retention, continuation-recurrence, continuation-prevention, workflow-cause, workflow-boundary
 
 ## Current evidence-to-disposition check
 

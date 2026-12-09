@@ -32,8 +32,9 @@ The [fixed context index](coordination-context.json) is a small retrieval projec
 
 At the start of each operational exchange turn, Sol uses the exact entry reminder in [AGENTS.md](../AGENTS.md#one-effective-contributor--routine-collaboration), then retrieves the packet **before adjudicating the report or composing the dispatch**. Resolve the current authorized collaboration branch to one immutable commit; fetch the index and its source from that same commit. A connector with programmatic reads can perform both reads and the extraction in one call. A checkout can do the same using its current reviewed revision. Read-only retrieval belongs to Sol, not the metered tester.
 
-The extraction algorithm is intentionally small:
+The following marked projection is the executable source of the existing retrieval path. Execute this block from the immutable revision, not a locally reconstructed subset.
 
+<!-- coordination-projection:start -->
 ```js
 // index, source, diagnosticRegister, undertakingHandoff and undertakingChecklist are loaded from the same exact repository revision, using the paths in index.
 // extras is [] by default; add "signing" for relevant signing work.
@@ -93,17 +94,27 @@ function projectUndertaking(handoff,checklist){
   const ids=vals["Relevant checklist items"].split(",").map(s=>s.trim());
   if(!ids.length||ids.some(x=>!x)||new Set(ids).size!==ids.length)throw Error("Invalid checklist selection");
   const blocks=checklist.split(/(?=^<!-- checklist-item:)/m).slice(1);
-  const obligations=ids.map(id=>{
-    const hits=blocks.filter(b=>b.startsWith("<!-- checklist-item:"+id+" "));
-    if(hits.length!==1)throw Error("Missing/ambiguous checklist item: "+id);
-    const b=hits[0],marker=b.split(/\r?\n/)[0],state=marker.match(/ state=(open|closed) -->$/)?.[1],task=b.split(/\r?\n/).find(l=>/^- \[[ x]\] /.test(l));
-    if(!state||!task||task.startsWith("- [x]")!==(state==="closed"))throw Error("Invalid checklist state: "+id);
-    return {id,state,source:marker,title:task.slice(6)};
+  const all=blocks.map(b=>{
+    const rows=b.split(/\r?\n/),marker=rows[0],id=marker.match(/^<!-- checklist-item:([^ ]+) /)?.[1];
+    const state=marker.match(/ state=(open|closed) -->$/)?.[1],task=rows.find(l=>/^- \[[ x]\] /.test(l));
+    const source=marker.match(/ source=([^ ]+) /)?.[1];
+    const field=name=>rows.filter(l=>l.startsWith("  - "+name+": ")).map(l=>l.slice(name.length+6));
+    const evidence=field("Evidence");
+    if(!id||!state||!source||!task||!evidence.length||task.startsWith("- [x]")!==(state==="closed"))throw Error("Invalid checklist item: "+marker);
+    return {id,state,source,marker,title:task.slice(6),work:field("Work"),closeWhen:field("Close when"),evidence};
   });
+  if(new Set(all.map(x=>x.id)).size!==all.length)throw Error("Duplicate checklist item");
+  const obligations=ids.map(id=>{
+    const item=all.find(x=>x.id===id);
+    if(!item)throw Error("Missing checklist item: "+id);
+    return item;
+  });
+  // Open items are visible even when not selected. The checklist is the owner.
+  const openObligations=all.filter(x=>x.state==="open").map(({id,source,title,work,closeWhen})=>({id,source,title,work,closeWhen,selected:ids.includes(id)}));
   const next=vals["Next increment"].match(/^(Sol|Luna|Human) — (.+)$/);
   if(!next)throw Error("Next increment requires explicit owner and action");
   // Human-only prerequisites can be due even while independent work exists. Do not gate them on a work-state string.
-  return {objective:vals.Objective,acceptance:vals["Acceptance evidence"],disposition:vals["Current disposition"],suspended:vals["Suspended increment"],nextOwner:next[1],next:next[2],obligations};
+  return {objective:vals.Objective,acceptance:vals["Acceptance evidence"],disposition:vals["Current disposition"],suspended:vals["Suspended increment"],nextOwner:next[1],next:next[2],obligations,openObligations};
 }
 function ordinaryContinuation(projection) {
   // Work-selection output only. No text is generated for a human-only decision.
@@ -118,6 +129,31 @@ function checkOrdinaryHandoffDraft(projection, draft) {
 const undertakingProjection = projectUndertaking(undertakingHandoff, undertakingChecklist);
 const continuationText = ordinaryContinuation(undertakingProjection);
 // Return packet, guestCapsule, diagnosticProjection, undertakingProjection, continuationText and exact source revision to Sol.
+```
+<!-- coordination-projection:end -->
+
+For a connector-backed session, the retrieval driver below replaces the previously handwritten abbreviated projection. Fetch only from the authorized collaboration revision. Inspect the source on a revision change before executing its pure projection; it receives only the retrieved documents and optional draft, and performs no repository mutations or external actions. Use the exact function on the actual ordinary handoff draft when one is prepared. For a binding approval, refusal, stop or human decision, honor it directly; this driver is not an authorization or approval gate.
+
+```js
+// In the existing read-only connector orchestration environment.
+const repo="BilinSun02/StageGuard";
+const ref=(await tools.mcp__GitHub__fetch_commit({repo_full_name:repo,commit_sha:"adopt/contributique"})).result.commit.sha;
+const get=async path=>(await tools.mcp__GitHub__fetch_file({repository_full_name:repo,path,ref})).result.content;
+const index=JSON.parse(await get("docs/coordination-context.json"));
+const [source,diagnostic,undertakingHandoff,undertakingChecklist,projectionSource,triggerBindings]=await Promise.all(
+  [index.source,index.diagnostic_source,index.undertaking_source,index.checklist_source,index.projection_source,index.trigger_source].map(get));
+const start="<!-- coordination-projection:start -->",end="<!-- coordination-projection:end -->";
+const rows=projectionSource.split(/\r?\n/);
+const starts=rows.flatMap((l,i)=>l===start?[i]:[]),ends=rows.flatMap((l,i)=>l===end?[i]:[]);
+if(starts.length!==1||ends.length!==1||starts[0]>=ends[0])throw Error("Invalid projection route");
+const block=rows.slice(starts[0]+1,ends[0]).join("\n").trim();
+if(!block.startsWith("```js\n")||!block.endsWith("\n```"))throw Error("Invalid projection block");
+const code=block.slice(6,-4);
+const run=new Function("index","source","diagnosticRegister","undertakingHandoff","undertakingChecklist","extras","draft",code+
+  "\nreturn {packet,guestCapsule,diagnosticProjection,undertakingProjection,continuationText,draftWarnings:draft===null?null:checkOrdinaryHandoffDraft(undertakingProjection,draft)};");
+const extras=[]; // add "signing" when relevant
+const draft=null; // actual ordinary handoff text, when prepared; never a surrogate draft
+text({ref,triggerBindings,...run(index,source,JSON.parse(diagnostic),undertakingHandoff,undertakingChecklist,extras,draft)});
 ```
 
 Actually surface the returned text to Sol's working context; do not merely check that the anchors exist. In the same immutable-revision retrieval, load the register at `index.diagnostic_source` even if the incoming report does not mention the investigation. Surface the actual question text, status and evidence, not just a count. For the relevant case, before describing diagnostic completeness, construct an account of the question IDs and statuses from the reply and run `checkDiagnosticAccount` against its projection. Warnings identify unanswered or omitted diagnostic work; resolve or explicitly report it rather than presenting the inquiry as complete. This check validates only completeness of the diagnostic account, not the truth of an answer, tool-policy applicability, permission state or action authorization. It must never delay or obstruct a binding approval, refusal or stop. Update the register only on meaningful new evidence, permissible limitation, or user-directed disposition; use `unavailable` for a question that cannot be answered, not as an implied answer. Keep historical records in Git rather than accumulating closed cases in the active register. If retrieval is unavailable, read the relevant canonical text directly before acting; if an anchor is missing or ambiguous, inspect the current source and repair the route rather than silently substituting remembered guidance. Current human instructions and binding requirements supersede any stale packet. The packet is not exhaustive; retrieve the specific governing section and original evidence when the actual task requires it. Retrieve the handoff at `index.undertaking_source` and checklist at `index.checklist_source` from the same revision; project the active objective, acceptance evidence, disposition, next increment and selected checklist items. Read full selected item evidence and its governing source when a decision depends on it. The checklist remains authoritative for obligation state; the handoff selects relevant IDs, not duplicate statuses. Unlisted open obligations are not closed. A missing or ambiguous item is a retrieval defect, not an approval gate.

@@ -49,5 +49,7 @@
   },
   "diagnostic_source": "scratch/coordination-diagnostics.json",
   "undertaking_source": "scratch/coordination-next.md",
-  "checklist_source": "scratch/undertaking-checklist.md"
+  "checklist_source": "scratch/undertaking-checklist.md",
+  "projection_source": "docs/HANDOFF-TEMPLATES.md",
+  "trigger_source": "docs/contributique/checklist-registry.md"
 }
