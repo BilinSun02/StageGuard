@@ -23,6 +23,10 @@
       "prefix": "The human's later 2026-12-07 instruction supersedes the earlier Screen Sharing-first policy."
     },
     {
+      "id": "ssh-route",
+      "prefix": "**iSH/SSH — current command-line route (human decision, 2026-12-09):**"
+    },
+    {
       "id": "input-recovery",
       "prefix": "**Targeted OSK follow-through"
     },
