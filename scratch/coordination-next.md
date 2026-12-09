@@ -27,7 +27,7 @@ On pinned product candidate b475c2fd3546af8767bc45fe727908796b0caa0b, Sol inspec
 
 ## Pinned portable suite — attempted and blocked on old input path
 
-Luna found no existing Git checkout at the pinned product revision in the bounded guest search. Three StageGuard-named home directories were not Git repositories. No extraction, source verification, installation or test execution. A fresh pinned Safari archive attempt stayed on Google. The one bounded retry using direct input and targeted guest OSK selected/cleared the malformed address but submitted a search query with a semicolon in the HTTPS scheme; no archive confirmed. The guest Accessibility Keyboard was restored OFF. No app permission changed. The test suite is unexecuted, not failed. Do not repeat the old browser/OSK transfer cycle.
+Luna found no existing Git checkout at the pinned product revision in the bounded guest search. Three StageGuard-named home directories were not Git repositories. No extraction, source verification, installation or test execution. A fresh pinned guest-browser archive attempt stayed on Google. The one bounded retry using direct input and targeted guest OSK selected/cleared the malformed address but submitted a search query with a semicolon in the HTTPS scheme; no archive confirmed. The guest Accessibility Keyboard was restored OFF. No app permission changed. The test suite is unexecuted, not failed. Do not repeat the old browser/OSK transfer cycle.
 
 ## Owner-approved interface change — 2026-12-09
 
