@@ -175,13 +175,17 @@ SG-HOLD-DRAG-01C: only if the human voluntarily agrees to one ordinary click in 
 
 Human performed the one designated ordinary UTM menu selection. Luna reports CUA inventory showed running iSH plus inactive duplicate; name and bundle ID lookup returned Running application not found: app.ish.iSH. Human quit/reopened the designated iSH once; inventory now exactly one running and one inactive duplicate, same lookup error. No SSH status, native stimulus, build or permission change; arming and current guest state unverified. No supported alternate binding established; do not guess IDs, retry recovery, switch terminal routes or investigate duplicates. M2-C06 spent, third core miss. Source review of pinned main.swift 282–305, 383–412 and 922 confirms the mode may remain armed while awaiting a qualifying transition; do not infer Pause from elapsed time. Abort current experiment. If the owner is willing, perform ordinary Pause (native behavior) selection once in the positively identified designated UTM guest, with no other guest input; report visible menu/status result, not engine-verified cleanup. If unavailable or declined, preserve guest without stimulus, retain uncertainty. No further test pending verified Pause and a feasible supported control route. Existing SG18 and 07 suspensions unchanged. Sol compared isolated alternative: prior compile/link succeeded, 07 development signing failed and exact helper permissions unresolved; no supported alternate launch/permission route demonstrated. No speculative new build or generic CUA qualification assigned. Further native work needs actual resolved prerequisite, not another attempt at same route.
 
+### iSH wrapper recovery — reported success after SG-HOLD-DRAG-01C stop
+
+Reported name/bundle lookup failure despite running inventory and inactive duplicate, including after owner reopen. Tool error exposed actual installed and temporary wrapper paths; exact reported wrapper path ending /Wrapper/iSH.app bound successfully. Ordinary iSH screenshot and read-only hostname/uname/pwd confirm reported SSH context VMTestBench.local, Darwin, /Users/personal. Do not publish or reuse the volatile exact host path; retrieve current error-reported identity. See [routing recovery](../docs/VM-INPUT-ISH-2026-12-09.md#duplicate-wrapper-lookup-recovery--2026-12-09) and fixed SSH-route anchor. No StageGuard status yet; 01C remains stopped, no stimulus. M2-C08 charge recovery after settled stop; C09 documentation and C10 bounded cleanup reservation. Reverify intended cwd and exact installed identity; use established read-only status, then Pause once only if necessary, verify idle. If unexpected identity or unsupported control, stop and report actual uncertainty. No further testing, arming, new permissions, launch or host changes.
+
 ## Active collective undertaking
 
 - Objective: Advance StageGuard's native additive-activation milestone M2 and obtain interpretable evidence for the paused product candidate's empty-strip transition hold. The Contributique adoption/continuation repair supports this objective; its open validation obligations remain in the checklist.
 - Acceptance evidence: Distinguish API acceptance, immediate visible-set recovery, geometry/focus, and persistent native grouping after a separate stage switch; portable policy tests cannot establish native membership. For the paused product candidate, distinguish an evaluated hold sample from a post-deadline sample, with the recorded reason, accounted/missing IDs and coherent streak. Keep adoption's structural and behavioral validation separate from product acceptance.
-- Current disposition: SG18-P/R/R2 completed as reported above. Screenshot of the exact helper's conversational action-time confirmation request remains evidence of a request, not approval or grant. Both trial 17 logs preserved. Source audit found existing deterministic hold-decision evidence coverage; no product change justified from present evidence. Brownfield repair is under review; no claim of native acceptance or durable behavioral improvement. Luna reports successful pinned portable execution (367 PASS, 0 FAIL, exit 0); the iSH real-work result is accepted at the reported-evidence level. Original portable output provenance supplied. Diagnostic-only 07 preflight passed (385 PASS, 0 FAIL; type check exit 0 with three warnings), at the tester-reported level. Corrected type-check log digest supplied. 07 optimized compile-and-link passed (exit 0, arm64 Mach-O); all three warnings are inherited. Corrected link-check digest supplied. Isolated 07 build compiled and linked, then failed at development signing (errSecInternalComponent, exit 1); strict verification not reached. Sol independently reproduced the reported source digest from pinned inputs. Direct static provenance literal-presence check passed at reported-evidence level; partial bundle preserved and 07 signing/deployment blocked. Installed b475c2f restored paused; display assertion qualified; SG-HOLD-FIXTURE-05B singleton Clock/Chess visual fixture passed. SG-HOLD-SINGLETON-01 menu selection not applied, no transition. SG-HOLD-CONTROL-01 explicit SSH Observe/Pause cycle passed with native baseline and verified Pause. SG-HOLD-SINGLETON-02 passed native Observe-only hold resolution; corrected first coherent diagnostic label and executable provenance confirmed as reported. Original guest-local evidence preserved with matching digest; external raw-byte retrieval suspended. SG-HOLD-SINGLETON-03 reverse contrast completed: reported source accounting recovered but destination foreground never pinned within the evaluated interval, deadline refusal, no mutation, paused generation 9. Original interval mechanically preserved without conversational raw reconstruction. Foreground extraction completed: seven evaluated samples with reported outgoing Chess foreground despite Clock destination and complete source accounting from sample 2; late refusal consistent with policy. Both foreground readings share one API. No guard/deadline change warranted. SG-HOLD-DRAG-01, 01B and 01C stopped before core operation; human menu selection in 01C occurred but iSH lookup failed even after authorized reopen. Current arm/Pause state unverified, no stimulus or actual permission refusal. End trial route. Owner-only optional ordinary Pause cleanup; no useful independent Luna action selected. Alternate experiment build/launch feasibility unresolved; Sol completed source-only review without changes. No native recovery/persistence acceptance.
+- Current disposition: SG18-P/R/R2 completed as reported above. Screenshot of the exact helper's conversational action-time confirmation request remains evidence of a request, not approval or grant. Both trial 17 logs preserved. Source audit found existing deterministic hold-decision evidence coverage; no product change justified from present evidence. Brownfield repair is under review; no claim of native acceptance or durable behavioral improvement. Luna reports successful pinned portable execution (367 PASS, 0 FAIL, exit 0); the iSH real-work result is accepted at the reported-evidence level. Original portable output provenance supplied. Diagnostic-only 07 preflight passed (385 PASS, 0 FAIL; type check exit 0 with three warnings), at the tester-reported level. Corrected type-check log digest supplied. 07 optimized compile-and-link passed (exit 0, arm64 Mach-O); all three warnings are inherited. Corrected link-check digest supplied. Isolated 07 build compiled and linked, then failed at development signing (errSecInternalComponent, exit 1); strict verification not reached. Sol independently reproduced the reported source digest from pinned inputs. Direct static provenance literal-presence check passed at reported-evidence level; partial bundle preserved and 07 signing/deployment blocked. Installed b475c2f restored paused; display assertion qualified; SG-HOLD-FIXTURE-05B singleton Clock/Chess visual fixture passed. SG-HOLD-SINGLETON-01 menu selection not applied, no transition. SG-HOLD-CONTROL-01 explicit SSH Observe/Pause cycle passed with native baseline and verified Pause. SG-HOLD-SINGLETON-02 passed native Observe-only hold resolution; corrected first coherent diagnostic label and executable provenance confirmed as reported. Original guest-local evidence preserved with matching digest; external raw-byte retrieval suspended. SG-HOLD-SINGLETON-03 reverse contrast completed: reported source accounting recovered but destination foreground never pinned within the evaluated interval, deadline refusal, no mutation, paused generation 9. Original interval mechanically preserved without conversational raw reconstruction. Foreground extraction completed: seven evaluated samples with reported outgoing Chess foreground despite Clock destination and complete source accounting from sample 2; late refusal consistent with policy. Both foreground readings share one API. No guard/deadline change warranted. SG-HOLD-DRAG-01, 01B and 01C stopped before core operation; human menu selection in 01C occurred but iSH lookup failed even after authorized reopen. Current arm/Pause state unverified, no stimulus or actual permission refusal. End trial route. Subsequent reported error-path iSH binding restored guest SSH access; exact StageGuard mode remains unverified. Select existing identity-checked SSH status/Pause cleanup only. Alternate experiment build/launch feasibility remains unresolved; no new native stimulus. No native recovery/persistence acceptance.
 - Suspended increment: SG18 exact-helper permission readiness and native trial; requires resolution of the existing action-time confirmation through its prescribed interface and actual permission prerequisites. Do not retry the disputed grant, assume permission, or switch surfaces to evade the requirement. The interface change and handoffs are not a confirmation response. Diagnostic 07 signing/deployment, persistent cross-app fixture construction, and autonomous screenshot transfer and external raw-log byte transfer remain separately suspended; no additional host access.
-- Next increment: Human — If willing, perform ordinary Pause cleanup in the designated UTM guest only and report the visible result; otherwise preserve the guest without stimuli and report that cleanup remains unverified.
+- Next increment: Luna — Verify exact installed StageGuard status via recovered designated iSH/SSH and restore verified Pause if needed; no native stimulus or rearming.
 - Relevant checklist items: adopt-scope, continuation-prevention, workflow-cause, diagnostic-retention, ish-real-work, effort-accounting
 
 ### Prospective plan and effort ledger
@@ -316,13 +320,52 @@ Owner-directed working estimate, not a reconstructed original M2 budget. The bas
       "unplanned": true,
       "scopeDecision": "Immediate cleanup uncertainty and third core miss require disposition. No further app-targeting qualification, code or guest action.",
       "note": "No supported alternative window binding established in available interface. Source main.swift setMode/tick shows diagnostic may remain awaiting a qualifying transition. Existing source/guest signing evidence does not establish a usable alternate build-and-launch route. Request only optional ordinary human Pause cleanup; engine status remains unverified."
+    },
+    {
+      "id": "M2-C08",
+      "owner": "Luna",
+      "milestone": "mechanism",
+      "work": "Reported recovery of designated iSH via tool-reported exact wrapper path after 01C local stop.",
+      "state": "spent",
+      "core": "na",
+      "nativeAttempts": 0,
+      "buildIterations": 0,
+      "unplanned": true,
+      "scopeDecision": "New evidence of a supported ordinary app binding; restores access for cleanup, not a new native experiment.",
+      "note": "Name and bundle ID lookup failed; error-path binding succeeded, read-only SSH identity/context verified at home directory. No StageGuard status yet; source of evidence is reporter."
+    },
+    {
+      "id": "M2-C09",
+      "owner": "Sol",
+      "milestone": "support",
+      "work": "Persist reported wrapper-path recovery in fixed retrieval route and evidence record, reconcile current cleanup selection.",
+      "state": "spent",
+      "core": "na",
+      "nativeAttempts": 0,
+      "buildIterations": 0,
+      "unplanned": true,
+      "scopeDecision": "Owner-requested durable lesson and natural recurrence prevention, not speculative infrastructure qualification.",
+      "note": "Preserve stable retrieval anchor; do not publish volatile host path; no guest or product change."
+    },
+    {
+      "id": "M2-C10",
+      "owner": "Luna",
+      "milestone": "support",
+      "work": "Verify StageGuard exact-candidate status and restore verified Pause if needed via recovered designated SSH route; no stimulus.",
+      "state": "reserved",
+      "core": "pending",
+      "nativeAttempts": null,
+      "buildIterations": null,
+      "unplanned": true,
+      "scopeDecision": "Cleanup of potentially armed state only, using restored authorized route.",
+      "note": "Use current identity-checked status/Pause procedure; report actual mode/generation and idle confirmation or precise limitation. No rearm or resumed experiment."
     }
   ],
   "progress": {
     "mechanism": {
       "state": "open",
       "remaining": 2,
-      "evidence": "Three core misses, including human-assisted selection whose effect cannot be verified. Stop current experimental route. Two further cycles are a conditional planning allowance only for alternate route feasibility and useful experiment; not a reliable completion estimate while access/launch feasibility unresolved."
+      "evidence": "Third core miss remains historical; reporter recovered the existing iSH app binding and verified guest SSH identity, but StageGuard mode/cleanup and alternative experiment feasibility remain unresolved. Two unreserved mechanism cycles remain a conditional allowance, not a reliable forecast."
     },
     "persistence": {
       "state": "open",
@@ -336,21 +379,21 @@ Owner-directed working estimate, not a reconstructed original M2 budget. The bas
     },
     "support": {
       "state": "support",
-      "remaining": 2,
-      "evidence": "Initial tracking work charged; contingency remains."
+      "remaining": 0,
+      "evidence": "Tracking setup, owner-requested recovery record and reserved cleanup use the support allowance."
     }
   },
   "review": {
-    "cycleCount": 7,
-    "forecast": 16,
+    "cycleCount": 10,
+    "forecast": 17,
     "flags": [
       "milestone:mechanism",
       "half-before-first-result",
       "two-core-misses",
       "forecast-overrun"
     ],
-    "line": "Effort check (M2-20261209-01): spent 7/12 cycles; reserved 0; remaining estimate 9; forecast 16/12 (+4); milestones 0/3; mechanism 6+0/4 -> 8 [open], persistence 0+0/3 -> 3 [open], usability 0+0/2 -> 2 [open], support 1+0/3 -> 3 [support]; flags milestone:mechanism, half-before-first-result, two-core-misses, forecast-overrun.",
-    "disposition": "Third core miss: abandon 01C and the current agent-driven trial route. No more iSH recovery or menu arming. Human ordinary Pause cleanup is optional, not a permission approval; avoid window transitions and record that engine state is unverified until a supported status route returns. Source-only alternative review finds no presently established build/launch route with needed permissions; do not create another speculative candidate or revisit suspended signing/grants. Forecast 16/12 is conditional on recovering a feasible route, not an assured completion estimate. No useful independent Luna execution is assigned."
+    "line": "Effort check (M2-20261209-01): spent 9/12 cycles; reserved 1; remaining estimate 7; forecast 17/12 (+5); milestones 0/3; mechanism 7+0/4 -> 9 [open], persistence 0+0/3 -> 3 [open], usability 0+0/2 -> 2 [open], support 2+1/3 -> 3 [support]; flags milestone:mechanism, half-before-first-result, two-core-misses, forecast-overrun.",
+    "disposition": "Reported wrapper-path recovery changes the access boundary, not the product result. Prior trial stays abandoned; prioritize bounded status/Pause cleanup only. No further wrapper qualification, new build, grant, signing or native stimulus. Original baseline preserved; 17-cycle forecast remains conditional on a feasible later native route."
   }
 }
 ```
@@ -364,4 +407,4 @@ Luna supplied a substantive permissible diagnostic account; see [current diagnos
 - Requirement basis: explicit binding requirement reported by the executing agent, supported by her substantive permissible category/applicability explanation. No direct tool denial or independently inspected operating-policy wording is claimed. Respect the requirement; absence of a visible gate does not negate it.
 - Disposition: honor the required action-time confirmation; the conversational request is now observed, not approval. The affected operation remains suspended until the required confirmation is satisfied. Continue the selected independent engineering increment where available. No further diagnostic probing, substitute helper or interface, or busywork.
 
-Sol must activate the current context before the next operational exchange, including the collective undertaking, suspended increment and selected continuation. The experimental helper remains preserved; SG-HOLD-DRAG-01C is stopped; only optional human cleanup as specified above is selected. No branch rewrite or integration is assigned.
+Sol must activate the current context before the next operational exchange, including the collective undertaking, suspended increment and selected continuation. The experimental helper remains preserved; SG-HOLD-DRAG-01C is stopped; only recovered-route status/Pause cleanup as specified above is selected. No branch rewrite or integration is assigned.
