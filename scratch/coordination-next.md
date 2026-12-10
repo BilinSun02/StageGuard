@@ -202,6 +202,10 @@ Retrospective: C02 manual permission-record prerequisite duplicated runtime chec
 
 Separate branch [experiment/m2-direct-r1](https://github.com/BilinSun02/StageGuard/tree/experiment/m2-direct-r1), pinned [aba4dd64732f47d6cfbc9f44b276bef26cc85908](https://github.com/BilinSun02/StageGuard/commit/aba4dd64732f47d6cfbc9f44b276bef26cc85908), base b475c2fd3546af8767bc45fe727908796b0caa0b. Source/immutable diff verification: only conditional extension to MacStage and five files under Experiments/DirectRecovery; original Policy.swift, production main/build/Info.plist unchanged. New entry point does not compile the product engine, no distributed controls, continuous recovery, display-count gate, hold, or restoration. One explicit launch, fresh exclusive log, ten-second fixture preparation interval, exact Clock singleton source and foreground Chess singleton destination, actual source and destination hit/ownership checks, existing own AX/post/listen preflight, reuse short existing drag/input-veto/receipt routine and one post-observation. No AXAddToStage call or permission requests. Distinct bundle local.stageguard.directexperiment. Normal build/sign/launch feasibility and macOS SDK compatibility untested. No guest work by Sol. See [exact candidate instructions](https://github.com/BilinSun02/StageGuard/blob/aba4dd64732f47d6cfbc9f44b276bef26cc85908/Experiments/DirectRecovery/README.md). M2-C14 is one integrated real build–launch–attempt in a new checkout, normal signing of only the fresh bundle using existing guest identity (graphical login), no signing configuration/identity change, no new permission grants, no installed replacement or rearm. Confirm actual identities; no guessed targets or replay. If any prerequisite fails, report that actual boundary and stop this attempt. No standalone qualification, no broad tests, no SG18 or 07 action. Preserve original Pause, one private log and concise observed result. Persistence later, only after immediate grouping. R1 spent one, reserved one of eight; old baseline intact.
 
+### Owner reaffirmation and continuation correction
+
+Owner reaffirmed autonomous planning after C14 assignment. Sol acknowledged without the active continuation, prompting the owner to ask whether the loop stopped. Existing active-next-action rule and ordinary draft checker should have governed; the producer-level miss was classifying the reaffirmation as an acknowledgment-only exchange and never applying the checker. Counterfactual: same unchanged C14 reservation, same-revision projection, actual acknowledgment draft rejected for omitted effort/disposition/continuation; a checked resumption draft preserves C14, rather than asking owner to restart. The owner now explicitly retains the conversation and will bring Luna back; do not dispatch new guest work. Fixed context anchor and existing effort ceremony distinguish this explicit human pause from an ordinary owner interjection. Charge C15 to R1 contingency, preserve C14. No evidence of durable behavioral repair yet; natural next resumption is the relevant oracle. No new planning registry or ceremony.
+
 ## Active collective undertaking
 
 - Objective: Advance StageGuard's native additive-activation milestone M2 and obtain interpretable evidence for the paused product candidate's empty-strip transition hold. The Contributique adoption/continuation repair supports this objective; its open validation obligations remain in the checklist.
@@ -434,6 +438,19 @@ Owner-directed working estimate, not a reconstructed original M2 budget. The bas
       "unplanned": true,
       "scopeDecision": "R1 planned first real experiment; replace guarded automatic recovery route with independently scoped explicit operation; no new permission grant, signing configuration, protected installation or suspended operation.",
       "note": "Follow exact candidate README and handoff; one build and one launch if feasible. Distinguish actual compile/sign/launch/permission/target refusal from core invocation, submission and visible result. Stop on actual failure or binding requirement; preserve installed Pause and private evidence."
+    },
+    {
+      "id": "M2-C15",
+      "owner": "Sol",
+      "milestone": "support",
+      "work": "Owner-requested durable planning and continuation rule clarification after acknowledgment-only loop interruption.",
+      "state": "spent",
+      "core": "na",
+      "nativeAttempts": 0,
+      "buildIterations": 0,
+      "unplanned": true,
+      "scopeDecision": "Charge the actual collaboration repair to R1 contingency; no new native dispatch while the owner explicitly retains the conversation.",
+      "note": "Earlier reaffirmation was misclassified as human-only nonoperational discussion despite an active reserved C14; skipped the existing final handoff check. Owner noticed loop stop. Strengthen existing encounter rule; preserve C14 and all prior charges. This is an unreserved actual coordinator increment; no guest action."
     }
   ],
   "progress": {
@@ -454,12 +471,12 @@ Owner-directed working estimate, not a reconstructed original M2 budget. The bas
     },
     "support": {
       "state": "support",
-      "remaining": 1,
-      "evidence": "Original support budget spent; one further contingency cycle in renewed allocation. Includes all substantive overhead; charge overruns if incurred."
+      "remaining": 0,
+      "evidence": "R1 contingency consumed by owner-requested continuation repair; C14 remains reserved and no new product result."
     }
   },
   "review": {
-    "cycleCount": 14,
+    "cycleCount": 15,
     "forecast": 20,
     "flags": [
       "milestone:mechanism",
@@ -468,8 +485,8 @@ Owner-directed working estimate, not a reconstructed original M2 budget. The bas
       "two-core-misses",
       "forecast-overrun"
     ],
-    "line": "Effort check (M2-20261209-01): spent 13/12 cycles; reserved 1; remaining estimate 6; forecast 20/12 (+8); milestones 0/3; mechanism 9+1/4 -> 12 [open], persistence 0+0/3 -> 2 [open], usability 0+0/2 -> 1 [open], support 4+0/3 -> 5 [support]; flags milestone:mechanism, milestone:support, half-before-first-result, two-core-misses, forecast-overrun.",
-    "disposition": "R1 has spent 1/8 cycles, reserved 1, remaining estimate 6. Source-level architecture change is complete; invest one real build–launch–attempt rather than more standalone qualification. Existing signing identity only for the fresh isolated bundle, no new permission or signing configuration and no SG18/07 revival. A refusal or build/launch failure is a real result; fix an observed feasible cause or replan, not repeated qualification. Original overrun remains visible; 20/12 conditional forecast unchanged."
+    "line": "Effort check (M2-20261209-01): spent 14/12 cycles; reserved 1; remaining estimate 5; forecast 20/12 (+8); milestones 0/3; mechanism 9+1/4 -> 12 [open], persistence 0+0/3 -> 2 [open], usability 0+0/2 -> 1 [open], support 5+0/3 -> 5 [support]; flags milestone:mechanism, milestone:support, half-before-first-result, two-core-misses, forecast-overrun.",
+    "disposition": "R1 spent 2/8, reserved 1, remaining estimate 5. The actual support repair consumes the one R1 contingency cycle; 20/12 conditional cumulative forecast unchanged. Next useful work remains the already reserved C14 integrated build–launch–attempt, not another qualification or replanning approval. Owner expressly retains the conversation pending Luna's return: preserve C14 without redispatch; reconcile any actual prior execution on resumption. No new permissions, signing configuration or suspended-operation revival. Historical overrun flags remain visible."
   }
 }
 ```
