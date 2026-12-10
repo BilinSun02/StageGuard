@@ -165,13 +165,19 @@ Luna reports exact candidate and guest identity, paused generation 9, Clock fore
 
 SG-HOLD-DRAG-01B: do not repeat manual diagnostic selection or launch a logging investigation. Reverify paused idle exact process/revision and visually qualified fixture; if already attempted/changed, report instead of replay. Use ordinary UTM menu once to select exact Drag diagnostic only (no AXAddToStage, one attempt), positively identify selection and confirm via established SSH status and fresh armed Clock baseline as specified above. If selection or baseline unqualified, skip stimulus and ensure Pause. If qualified select Chess once, hands off until terminal result or 20 seconds; existing runtime permission and observer/identity guards must decide, and any explicit permission failure terminates the attempt without grant or retry. Observe outcome, Pause and verify, preserve exact fresh log interval mechanically; report precise result, effort, native stimuli and build iterations. No further standalone prerequisite investigations on this route. No external transfer or host change.
 
+### SG-HOLD-DRAG-01B — completed local stop; SG-HOLD-DRAG-01C route change
+
+Luna reports VMTestBench.local/Darwin macOS 26.6.2, pinned installed candidate PID 25916, Clock foreground/Chess shelved, paused gen9. One exact Drag diagnostic only menu selection closed the menu but status stayed paused gen9, timer inactive, pending=false, probeStopped=true, baselineReady=false. No fresh mode/baseline record; no runtime permission test, stimulus, code/build/test change. No extra Pause needed. Pretrial log inode 295779, 6050 lines/1647119 bytes, reported SHA-256 5f1514193fd45161baa1fa6188ac6ca79c03b20daf18f84b0f77d5e667b3b5c4. Guest-local artifact /Users/personal/sg-hold-drag-01b.20261209.01/SG-HOLD-DRAG-01B.log, directory mode 700, inode 830802, 1 line/208 bytes, reported SHA-256 9202de3a893c7cb732cb8a6acb821922fafc03bd24673e4ee98a536691b1379. No independent raw retrieval. M2-C04 spent, second core miss. Contrary to proposed no-trigger report, two-core-misses is true. Sol inspected exact Sources/main.swift 1498–1515, 1550–1587, Policy.swift TestControlCommand/Invocation. Existing remote control supports status, observe, pause only; no supported diagnostic-arm command. Do not send arbitrary mode or undocumented notification. No actual denial/permission failure established. A source-only control extension or simpler experiment still needs an authorized feasible build/sign/launch route; existing 07 signing failure and SG18 grant suspension are not lifted. Manual fixture drag has prior delivery failures. Do not spend another agent menu qualification cycle.
+
+SG-HOLD-DRAG-01C: only if the human voluntarily agrees to one ordinary click in the designated UTM guest, Luna coordinates the same unattempted native trial using the exact existing candidate and runtime checks. Human participation is an input-route choice, not permission approval. No agent menu selection retry. Before human action, Luna reverify exact guest/candidate, paused idle gen9, fresh boundary, Clock foreground and Chess separately shelved, display awake (bounded assertion if needed). Ask human to select the exact existing Drag diagnostic only (no AXAddToStage, one attempt) menu item once; no other window action or permission dialog. Luna verifies applied mode, fresh generation and armed singleton baseline by qualified SSH status/log; if not qualified, skip stimulus and ensure Pause. If qualified, one identified Chess shelf click by Luna, then hands off until terminal evidence or 20s, prompt Pause if unexpected threat to unrelated windows; verified Pause cleanup and immediate mechanical guest-local evidence preservation. Report native stimuli/build counts, invocation, geometry/focus, actual result and artifact provenance. No rearm, repeat, permissions, other helper, signing, relaunch, host change, external transfer or continuous Preserve. Honor actual runtime refusals and binding requirements. If human declines or is unavailable, do not perform preflight or additional guest work; report boundary and release unstarted reservation. Do not imply required human approval or human responsibility for fixture/test. Review alternate isolated experiment feasibility on failure, not further qualification of this menu route.
+
 ## Active collective undertaking
 
 - Objective: Advance StageGuard's native additive-activation milestone M2 and obtain interpretable evidence for the paused product candidate's empty-strip transition hold. The Contributique adoption/continuation repair supports this objective; its open validation obligations remain in the checklist.
 - Acceptance evidence: Distinguish API acceptance, immediate visible-set recovery, geometry/focus, and persistent native grouping after a separate stage switch; portable policy tests cannot establish native membership. For the paused product candidate, distinguish an evaluated hold sample from a post-deadline sample, with the recorded reason, accounted/missing IDs and coherent streak. Keep adoption's structural and behavioral validation separate from product acceptance.
-- Current disposition: SG18-P/R/R2 completed as reported above. Screenshot of the exact helper's conversational action-time confirmation request remains evidence of a request, not approval or grant. Both trial 17 logs preserved. Source audit found existing deterministic hold-decision evidence coverage; no product change justified from present evidence. Brownfield repair is under review; no claim of native acceptance or durable behavioral improvement. Luna reports successful pinned portable execution (367 PASS, 0 FAIL, exit 0); the iSH real-work result is accepted at the reported-evidence level. Original portable output provenance supplied. Diagnostic-only 07 preflight passed (385 PASS, 0 FAIL; type check exit 0 with three warnings), at the tester-reported level. Corrected type-check log digest supplied. 07 optimized compile-and-link passed (exit 0, arm64 Mach-O); all three warnings are inherited. Corrected link-check digest supplied. Isolated 07 build compiled and linked, then failed at development signing (errSecInternalComponent, exit 1); strict verification not reached. Sol independently reproduced the reported source digest from pinned inputs. Direct static provenance literal-presence check passed at reported-evidence level; partial bundle preserved and 07 signing/deployment blocked. Installed b475c2f restored paused; display assertion qualified; SG-HOLD-FIXTURE-05B singleton Clock/Chess visual fixture passed. SG-HOLD-SINGLETON-01 menu selection not applied, no transition. SG-HOLD-CONTROL-01 explicit SSH Observe/Pause cycle passed with native baseline and verified Pause. SG-HOLD-SINGLETON-02 passed native Observe-only hold resolution; corrected first coherent diagnostic label and executable provenance confirmed as reported. Original guest-local evidence preserved with matching digest; external raw-byte retrieval suspended. SG-HOLD-SINGLETON-03 reverse contrast completed: reported source accounting recovered but destination foreground never pinned within the evaluated interval, deadline refusal, no mutation, paused generation 9. Original interval mechanically preserved without conversational raw reconstruction. Foreground extraction completed: seven evaluated samples with reported outgoing Chess foreground despite Clock destination and complete source accounting from sample 2; late refusal consistent with policy. Both foreground readings share one API. No guard/deadline change warranted. SG-HOLD-DRAG-01 preflight stopped on missing fresh manual permission record before arming or stimulus. Source confirms redundant manual check versus existing live runtime guards; selected bounded continuation without repeated diagnostics. No native recovery/persistence acceptance.
+- Current disposition: SG18-P/R/R2 completed as reported above. Screenshot of the exact helper's conversational action-time confirmation request remains evidence of a request, not approval or grant. Both trial 17 logs preserved. Source audit found existing deterministic hold-decision evidence coverage; no product change justified from present evidence. Brownfield repair is under review; no claim of native acceptance or durable behavioral improvement. Luna reports successful pinned portable execution (367 PASS, 0 FAIL, exit 0); the iSH real-work result is accepted at the reported-evidence level. Original portable output provenance supplied. Diagnostic-only 07 preflight passed (385 PASS, 0 FAIL; type check exit 0 with three warnings), at the tester-reported level. Corrected type-check log digest supplied. 07 optimized compile-and-link passed (exit 0, arm64 Mach-O); all three warnings are inherited. Corrected link-check digest supplied. Isolated 07 build compiled and linked, then failed at development signing (errSecInternalComponent, exit 1); strict verification not reached. Sol independently reproduced the reported source digest from pinned inputs. Direct static provenance literal-presence check passed at reported-evidence level; partial bundle preserved and 07 signing/deployment blocked. Installed b475c2f restored paused; display assertion qualified; SG-HOLD-FIXTURE-05B singleton Clock/Chess visual fixture passed. SG-HOLD-SINGLETON-01 menu selection not applied, no transition. SG-HOLD-CONTROL-01 explicit SSH Observe/Pause cycle passed with native baseline and verified Pause. SG-HOLD-SINGLETON-02 passed native Observe-only hold resolution; corrected first coherent diagnostic label and executable provenance confirmed as reported. Original guest-local evidence preserved with matching digest; external raw-byte retrieval suspended. SG-HOLD-SINGLETON-03 reverse contrast completed: reported source accounting recovered but destination foreground never pinned within the evaluated interval, deadline refusal, no mutation, paused generation 9. Original interval mechanically preserved without conversational raw reconstruction. Foreground extraction completed: seven evaluated samples with reported outgoing Chess foreground despite Clock destination and complete source accounting from sample 2; late refusal consistent with policy. Both foreground readings share one API. No guard/deadline change warranted. SG-HOLD-DRAG-01 and 01B both stopped before core operation, latter menu selection unconfirmed and paused gen9; no permission refusal or native recovery/persistence acceptance. Effort flags triggered and current mechanism budget exhausted. Select optional single human-assisted existing-menu arming and bounded native trial only if available; alternative isolated experiment has unresolved launch feasibility. No repeated agent menu qualification.
 - Suspended increment: SG18 exact-helper permission readiness and native trial; requires resolution of the existing action-time confirmation through its prescribed interface and actual permission prerequisites. Do not retry the disputed grant, assume permission, or switch surfaces to evade the requirement. The interface change and handoffs are not a confirmation response. Diagnostic 07 signing/deployment, persistent cross-app fixture construction, and autonomous screenshot transfer and external raw-log byte transfer remain separately suspended; no additional host access.
-- Next increment: Luna — Run SG-HOLD-DRAG-01B: resume the unattempted one-shot Clock-to-Chess trial with the existing runtime permission checks intact, no repeated manual diagnostic, verified mode and baseline, Pause cleanup and evidence.
+- Next increment: Luna — Coordinate SG-HOLD-DRAG-01C, a single optional human-assisted mode selection followed by the already bounded native trial if qualified; do not repeat agent menu selection or start if the human is unavailable.
 - Relevant checklist items: adopt-scope, continuation-prevention, workflow-cause, diagnostic-retention, ish-real-work, effort-accounting
 
 ### Prospective plan and effort ledger
@@ -261,19 +267,45 @@ Owner-directed working estimate, not a reconstructed original M2 budget. The bas
       "owner": "Luna",
       "milestone": "mechanism",
       "work": "SG-HOLD-DRAG-01B: one bounded continuation to the still-unattempted Clock-to-Chess one-shot native trial with unchanged runtime permission checks.",
+      "state": "spent",
+      "core": "notReached",
+      "nativeAttempts": 0,
+      "buildIterations": 0,
+      "unplanned": false,
+      "note": "SG-HOLD-DRAG-01B reported exact guest/candidate/fixture and one ordinary menu selection; menu closed, status still paused gen9, no baseline/mode record. No stimulus, runtime permission check, build or code change. Verified paused, no redundant Pause. Guest-local one-line artifact preserved. Local stop; no replay."
+    },
+    {
+      "id": "M2-C05",
+      "owner": "Sol",
+      "milestone": "mechanism",
+      "work": "Reconcile second core miss, compare alternative experiment routes against installed source and prior signing/fixture evidence, choose bounded route change.",
+      "state": "spent",
+      "core": "na",
+      "nativeAttempts": 0,
+      "buildIterations": 0,
+      "unplanned": true,
+      "scopeDecision": "Mandatory triggered effort review; no source change or native action by Sol.",
+      "note": "Exact installed source exposes status/observe/pause only and maps dragDiagnostic to normal menu. Repeated mediated menu failure and prior manual fixture drag failure; isolated rebuild/launch has unresolved signing/permission feasibility. Human ordinary guest click is a low-effort optional input-route change, not an approval workaround."
+    },
+    {
+      "id": "M2-C06",
+      "owner": "Luna",
+      "milestone": "mechanism",
+      "work": "SG-HOLD-DRAG-01C, one optional human-assisted mode selection and, if verified, one actual native stimulus with Pause cleanup and evidence.",
       "state": "reserved",
       "core": "pending",
       "nativeAttempts": null,
       "buildIterations": null,
-      "unplanned": false,
-      "note": "No repeat of manual diagnostics; same trial stimulus remains unattempted. Stop on any binding requirement, actual denial, uncertain mode or failed baseline. Existing runtime checks remain controlling."
+      "unplanned": true,
+      "scopeDecision": "One voluntary human ordinary guest menu action instead of another failed mediated menu attempt; no human permission grant, no agent retry, no changed protected scope.",
+      "note": "Do not begin preparation until human availability is established. If declined/unavailable without work, release this reservation; if attempted, account actual work. Human time is not measured by agent cycle counts."
     }
   ],
   "progress": {
     "mechanism": {
       "state": "open",
-      "remaining": 1,
-      "evidence": "SG-HOLD-DRAG-01 stopped before mode/stimulus on unconfirmed redundant manual diagnostic; no native result. Source establishes live runtime permission checks. One bounded continuation reserved; one unreserved cycle estimated for further mechanism work; forecast uncertain."
+      "remaining": 2,
+      "evidence": "Two attempts stopped before core; existing exact candidate paused gen9. Four spent plus one reserved. Allow two further unreserved mechanism cycles provisionally for result adjudication or isolated-experiment feasibility if needed; actual route/build/authorization uncertainty may require revised forecast. No native recovery yet."
     },
     "persistence": {
       "state": "open",
@@ -292,11 +324,16 @@ Owner-directed working estimate, not a reconstructed original M2 budget. The bas
     }
   },
   "review": {
-    "cycleCount": 4,
-    "forecast": 12,
-    "flags": [],
-    "line": "Effort check (M2-20261209-01): spent 3/12 cycles; reserved 1; remaining estimate 8; forecast 12/12 (+0); milestones 0/3; mechanism 2+1/4 -> 4 [open], persistence 0+0/3 -> 3 [open], usability 0+0/2 -> 2 [open], support 1+0/3 -> 3 [support]; flags none.",
-    "disposition": "Mechanism now has two spent cycles and one reserved of four; one unreserved remains. Do not repeat permission diagnostics. Prefer one existing guarded native trial over a new build/signing route while exact selection is feasible; on another core miss reconsider mechanism architecture rather than extend qualification."
+    "cycleCount": 6,
+    "forecast": 15,
+    "flags": [
+      "milestone:mechanism",
+      "half-before-first-result",
+      "two-core-misses",
+      "forecast-overrun"
+    ],
+    "line": "Effort check (M2-20261209-01): spent 5/12 cycles; reserved 1; remaining estimate 9; forecast 15/12 (+3); milestones 0/3; mechanism 4+1/4 -> 7 [open], persistence 0+0/3 -> 3 [open], usability 0+0/2 -> 2 [open], support 1+0/3 -> 3 [support]; flags milestone:mechanism, half-before-first-result, two-core-misses, forecast-overrun.",
+    "disposition": "Two core misses and exhaustion of the mechanism budget require a route change. Stop agent-mediated menu arming. A single voluntary human click on the exact existing guest diagnostic menu is cheaper and more discriminating than another agent input trial or an unlaunchable experimental build; no approval or permission boundary is being bypassed. Use the existing protected candidate and runtime checks. Defer new code until a feasible build/launch route is established; do not revive suspended grants or signing. If the human is unavailable or selection fails, end this route and review the direct isolated experiment feasibility, not further menu qualification. Forecast 15 versus original 12 is a conditional estimate, not a guarantee."
   }
 }
 ```
@@ -310,4 +347,4 @@ Luna supplied a substantive permissible diagnostic account; see [current diagnos
 - Requirement basis: explicit binding requirement reported by the executing agent, supported by her substantive permissible category/applicability explanation. No direct tool denial or independently inspected operating-policy wording is claimed. Respect the requirement; absence of a visible gate does not negate it.
 - Disposition: honor the required action-time confirmation; the conversational request is now observed, not approval. The affected operation remains suspended until the required confirmation is satisfied. Continue the selected independent engineering increment where available. No further diagnostic probing, substitute helper or interface, or busywork.
 
-Sol must activate the current context before the next operational exchange, including the collective undertaking, suspended increment and selected continuation. The experimental helper remains preserved; only SG-HOLD-DRAG-01B as specified above is selected. No branch rewrite or integration is assigned.
+Sol must activate the current context before the next operational exchange, including the collective undertaking, suspended increment and selected continuation. The experimental helper remains preserved; only SG-HOLD-DRAG-01C as specified above is selected. No branch rewrite or integration is assigned.
