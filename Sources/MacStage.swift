@@ -2318,3 +2318,120 @@ final class MacStage {
         return .posted
     }
 }
+
+#if STAGEGUARD_DIRECT_EXPERIMENT
+// Compiled only by Experiments/DirectRecovery/build.sh. No production engine,
+// timer, test-control listener, AXAddToStage invocation, or restoration path.
+extension MacStage {
+    func directExperiment(clockPID: pid_t, clockID: WindowID,
+                          chessPID: pid_t, chessID: WindowID,
+                          log: (String) -> Void) -> Bool {
+        func refuse(_ reason: String) -> Bool {
+            log("DIRECT_REFUSED reason=\(reason)")
+            return false
+        }
+        let ax = AXIsProcessTrusted()
+        let post = CGPreflightPostEventAccess()
+        let listen = CGPreflightListenEventAccess()
+        log("DIRECT_PERMISSIONS axTrusted=\(ax) postEvent=\(post) listenEvent=\(listen)")
+        guard ax && post && listen else { return refuse("existingPermissionUnavailable") }
+        guard clockPID > 0, chessPID > 0, clockPID != chessPID,
+              clockID != 0, chessID != 0, clockID != chessID,
+              NSRunningApplication(processIdentifier: clockPID)?.bundleURL?.lastPathComponent == "Clock.app",
+              NSRunningApplication(processIdentifier: chessPID)?.bundleURL?.lastPathComponent == "Chess.app"
+        else { return refuse("fixtureApplicationIdentity") }
+        guard stageManagerEnabled() else { return refuse("stageManagerOff") }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == chessPID
+        else { return refuse("ChessNotForeground") }
+        guard inputIsIdle() else { return refuse("inputBusy") }
+
+        let started = ProcessInfo.processInfo.systemUptime
+        guard let buttons = strip(), let root = root() else { return refuse("stripUnavailable") }
+        let matches = buttons.filter { $0.ids == Set([clockID]) }
+        guard matches.count == 1, let source = matches.first,
+              !buttons.contains(where: { $0.ids.contains(chessID) })
+        else { return refuse("notExactClockSingletonAndActiveChess") }
+        guard let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements],
+                                                   kCGNullWindowID) as? [[String: Any]],
+              rows.filter({
+                  ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == clockID &&
+                  ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == clockPID
+              }).count == 1
+        else { return refuse("ClockWindowOwnershipUnverified") }
+        let stripIDs = buttons.reduce(into: Set<WindowID>()) { $0.formUnion($1.ids) }
+        guard let visible = visibleWindows(excluding: stripIDs),
+              visible.count == 1, let dest = visible.first,
+              dest.id == chessID, dest.pid == chessPID
+        else { return refuse("notExactVisibleChessSingleton") }
+        guard let pos = attribute(source.element, "AXPosition"),
+              let size = attribute(source.element, "AXSize"),
+              CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+        else { return refuse("thumbnailGeometryUnavailable") }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(pos as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent),
+              extent.width >= 12, extent.height >= 12
+        else { return refuse("thumbnailGeometryInvalid") }
+        let frame = CGRect(origin: origin, size: extent)
+        let start = CGPoint(x: frame.midX, y: frame.midY)
+        let end = CGPoint(x: dest.frame.midX, y: dest.frame.midY)
+        // Use actual target geometry, not a display-count assumption.
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        guard screen.contains(frame), screen.contains(end), end.x - start.x >= 80
+        else { return refuse("targetGeometryOutsideExperiment") }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.20)
+        func exactHits() -> Bool {
+            var local: AXUIElement?
+            var global: AXUIElement?
+            var destination: AXUIElement?
+            var owner: pid_t = 0
+            return AXUIElementCopyElementAtPosition(root, Float(start.x), Float(start.y), &local) == .success &&
+                local.map { CFEqual($0, source.element) } == true &&
+                AXUIElementCopyElementAtPosition(system, Float(start.x), Float(start.y), &global) == .success &&
+                global.map { CFEqual($0, source.element) } == true &&
+                AXUIElementCopyElementAtPosition(system, Float(end.x), Float(end.y), &destination) == .success &&
+                destination.map { AXUIElementGetPid($0, &owner) == .success && owner == chessPID } == true
+        }
+        log("DIRECT_BEFORE clock=\(clockID):\(clockPID) chess=\(chessID):\(chessPID) chessBounds=\(dest.frame) thumbnail=\(frame) drop=\(end)")
+        guard exactHits() else { return refuse("exactSourceOrDestinationHitUnavailable") }
+
+        // Reuse the existing short drag routine and input-veto/receipt probe,
+        // not the guarded gesture scheduler or restoration context.
+        let probe = DragMouseProbe(ownPID: ownPID)
+        let probeStatus = DispatchQueue.main.sync { probe.start() }
+        guard probeStatus == "active" else { return refuse("observer:\(probeStatus)") }
+        canContinue = { probe.veto.isClean }
+        var submitted = false
+        do {
+            defer {
+                if submitted { Thread.sleep(forTimeInterval: 0.25) }
+                let receipt = DispatchQueue.main.sync { probe.stop() }
+                canContinue = { false }
+                log("DIRECT_RECEIPT submitted=\(submitted) \(receipt.diagnostics)")
+            }
+            guard ids(source.element) == Set([clockID]),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == chessPID,
+                  exactHits(), AXIsProcessTrusted(), CGPreflightPostEventAccess(),
+                  inputIsIdle(), noInputSince(started), probe.veto.isClean
+            else { return refuse("targetOrInputChanged") }
+            let result = dragThumbnail(Set([clockID]), from: start, to: end,
+                                       receiptTag: probe.tag, veto: probe.veto,
+                                       inputBoundary: started, log: log)
+            submitted = result == .posted
+            log("DIRECT_RESULT \(result.rawValue) (submission is not grouping)")
+        }
+        // One read-only observation after the event sequence has finished.
+        Thread.sleep(forTimeInterval: 1.0)
+        if let after = strip(), let windows = visibleWindows(excluding:
+            after.reduce(into: Set<WindowID>()) { $0.formUnion($1.ids) }) {
+            let tracked = windows.filter { $0.id == clockID || $0.id == chessID }
+            log("DIRECT_AFTER trackedVisible=\(tracked.map { "\($0.id):\($0.pid):\($0.frame)" }) totalVisible=\(windows.count) foreground=\(String(describing: NSWorkspace.shared.frontmostApplication?.processIdentifier)) clockShelved=\(after.contains { $0.ids.contains(clockID) }) chessShelved=\(after.contains { $0.ids.contains(chessID) })")
+        } else {
+            log("DIRECT_AFTER unavailable")
+        }
+        return submitted
+    }
+}
+#endif
