@@ -166,7 +166,110 @@ Advance the native recovery objective rather than repeat the two Observe contras
 - Current disposition: SG18-P/R/R2 completed as reported above. Screenshot of the exact helper's conversational action-time confirmation request remains evidence of a request, not approval or grant. Both trial 17 logs preserved. Source audit found existing deterministic hold-decision evidence coverage; no product change justified from present evidence. Brownfield repair is under review; no claim of native acceptance or durable behavioral improvement. Luna reports successful pinned portable execution (367 PASS, 0 FAIL, exit 0); the iSH real-work result is accepted at the reported-evidence level. Original portable output provenance supplied. Diagnostic-only 07 preflight passed (385 PASS, 0 FAIL; type check exit 0 with three warnings), at the tester-reported level. Corrected type-check log digest supplied. 07 optimized compile-and-link passed (exit 0, arm64 Mach-O); all three warnings are inherited. Corrected link-check digest supplied. Isolated 07 build compiled and linked, then failed at development signing (errSecInternalComponent, exit 1); strict verification not reached. Sol independently reproduced the reported source digest from pinned inputs. Direct static provenance literal-presence check passed at reported-evidence level; partial bundle preserved and 07 signing/deployment blocked. Installed b475c2f restored paused; display assertion qualified; SG-HOLD-FIXTURE-05B singleton Clock/Chess visual fixture passed. SG-HOLD-SINGLETON-01 menu selection not applied, no transition. SG-HOLD-CONTROL-01 explicit SSH Observe/Pause cycle passed with native baseline and verified Pause. SG-HOLD-SINGLETON-02 passed native Observe-only hold resolution; corrected first coherent diagnostic label and executable provenance confirmed as reported. Original guest-local evidence preserved with matching digest; external raw-byte retrieval suspended. SG-HOLD-SINGLETON-03 reverse contrast completed: reported source accounting recovered but destination foreground never pinned within the evaluated interval, deadline refusal, no mutation, paused generation 9. Original interval mechanically preserved without conversational raw reconstruction. Foreground extraction completed: seven evaluated samples with reported outgoing Chess foreground despite Clock destination and complete source accounting from sample 2; late refusal consistent with policy. Both foreground readings share one API. No guard/deadline change warranted. Select bounded existing one-shot drag diagnostic on qualified disposable Clock-to-Chess fixture with existing capabilities only; persistent membership and broader native acceptance remain open.
 - Suspended increment: SG18 exact-helper permission readiness and native trial; requires resolution of the existing action-time confirmation through its prescribed interface and actual permission prerequisites. Do not retry the disputed grant, assume permission, or switch surfaces to evade the requirement. The interface change and handoffs are not a confirmation response. Diagnostic 07 signing/deployment, persistent cross-app fixture construction, and autonomous screenshot transfer and external raw-log byte transfer remain separately suspended; no additional host access.
 - Next increment: Luna — Run SG-HOLD-DRAG-01, one bounded Clock-to-Chess one-shot drag diagnostic on the exact installed candidate, only if the existing permissions, disposable fixture and exact mode selection qualify; restore Pause and preserve evidence.
-- Relevant checklist items: adopt-scope, continuation-prevention, workflow-cause, diagnostic-retention, ish-real-work
+- Relevant checklist items: adopt-scope, continuation-prevention, workflow-cause, diagnostic-retention, ish-real-work, effort-accounting
+
+### Prospective plan and effort ledger
+
+Owner-directed working estimate, not a reconstructed original M2 budget. The baseline is immutable within this undertaking; the current forecast and evidence evolve. See [mandatory effort check](../docs/HANDOFF-TEMPLATES.md#mandatory-effort-and-progress-check). The ledger below is the canonical source; do not duplicate it in another checklist or handoff. A cycle is an observable work increment, not a unit of elapsed time. Existing SG-HOLD-DRAG-01 is already dispatched; its reservation is not a claim of execution. The previous unmeasured work remains explicitly outside this new accounting window.
+
+<!-- effort-ledger:start -->
+```json
+{
+  "schema": 1,
+  "baseline": {
+    "id": "M2-20261209-01",
+    "origin": "2026-12-09 owner-approved first prospective effort baseline; prior coordination revision 69e99f386ca556b5fa4c4869b5208e4732c25ccf",
+    "priorEffort": "Pre-adoption M2 expenditure not measured in this unit; substantial earlier work exists. Do not infer zero or a historical overrun percentage. Existing SG-HOLD-DRAG-01 dispatch carried in as a reservation, actual execution unreported.",
+    "objective": "Demonstrate persistent native additive grouping of disposable windows in the designated VM and basic usability; not production acceptance.",
+    "route": "First use the already assigned one-shot Clock-to-Chess drag experiment; if useful immediate grouping occurs, verify persistence separately and then basic usability. Charge all supporting work to this plan.",
+    "alternatives": "If the existing diagnostic cannot reach the operation, reconsider immediately on material blocker; after two consecutive core misses review the architecture. Prefer a small explicitly initiated isolated native experiment over prolonged guard qualification; compare direct accessibility/native gesture mechanisms according to demonstrated evidence, permission and signing feasibility. Do not substitute for suspended SG18 or alter environment authorization. If no feasible route exists, record the concrete boundary.",
+    "deferred": "Production automation/hardening, broad compatibility, independent screenshot/raw-log transport, SG18 permission readiness and 07 signing/deployment remain separate unless genuinely needed and explicitly dispositioned.",
+    "firstResult": "mechanism",
+    "milestones": [
+      {
+        "id": "mechanism",
+        "kind": "product",
+        "budget": 4,
+        "acceptance": "An actual native operation produces immediate additive recovery of identified disposable source and destination windows, with invocation and observed result distinguished."
+      },
+      {
+        "id": "persistence",
+        "kind": "product",
+        "budget": 3,
+        "acceptance": "The same recovered windows remain grouped after an ordinary switch away and back; exact membership evidence, not just immediate visibility."
+      },
+      {
+        "id": "usability",
+        "kind": "product",
+        "budget": 2,
+        "acceptance": "Record geometry, focus, occlusion and unrelated-window effects for the demonstrated mechanism, with any material unmet requirement explicit."
+      },
+      {
+        "id": "support",
+        "kind": "support",
+        "budget": 3,
+        "acceptance": "Contingency and shared coordination overhead; not a product milestone."
+      }
+    ]
+  },
+  "cycles": [
+    {
+      "id": "M2-C01",
+      "owner": "Sol",
+      "milestone": "support",
+      "work": "Implement owner-directed prospective effort tracking and mandatory encounter/check routine.",
+      "state": "spent",
+      "core": "na",
+      "nativeAttempts": 0,
+      "buildIterations": 0,
+      "unplanned": false,
+      "note": "This installation cycle includes current source review, design, structural replay and docs publication; no product-native experiment. Work performed before publication, charged now."
+    },
+    {
+      "id": "M2-C02",
+      "owner": "Luna",
+      "milestone": "mechanism",
+      "work": "SG-HOLD-DRAG-01 previously dispatched at 69e99f386ca556b5fa4c4869b5208e4732c25ccf; one bounded one-shot Clock-to-Chess diagnostic.",
+      "state": "reserved",
+      "core": "pending",
+      "nativeAttempts": null,
+      "buildIterations": null,
+      "unplanned": false,
+      "note": "Carry-in reservation; actual work/outcome unknown. On receipt reconcile this exact ID, including blocked preflight. Do not redispatch or double-count."
+    }
+  ],
+  "progress": {
+    "mechanism": {
+      "state": "open",
+      "remaining": 3,
+      "evidence": "Prior Observe-only resolution and refusal are not native recovery; earlier AX materialization did not establish the intended recovery mechanism and persistent grouping. Current one-shot trial outstanding."
+    },
+    "persistence": {
+      "state": "open",
+      "remaining": 3,
+      "evidence": "Prior trial 17J did not establish persistence; no new acceptance."
+    },
+    "usability": {
+      "state": "open",
+      "remaining": 2,
+      "evidence": "Geometry/focus/occlusion and collateral effects for a demonstrated mechanism remain open."
+    },
+    "support": {
+      "state": "support",
+      "remaining": 2,
+      "evidence": "Initial tracking work charged; contingency remains."
+    }
+  },
+  "review": {
+    "cycleCount": 2,
+    "forecast": 12,
+    "flags": [],
+    "disposition": "Initial prospective estimate; existing assignment unchanged. No overrun flag. Review actual work and forecast on next operational exchange; do not infer historical spend.",
+    "line": "Effort check (M2-20261209-01): spent 1/12 cycles; reserved 1; remaining estimate 10; forecast 12/12 (+0); milestones 0/3; mechanism 0+1/4 -> 4 [open], persistence 0+0/3 -> 3 [open], usability 0+0/2 -> 2 [open], support 1+0/3 -> 3 [support]; flags none."
+  }
+}
+```
+<!-- effort-ledger:end -->
 
 ## Current evidence-to-disposition check
 

@@ -20,11 +20,25 @@ Use this after session entry, for each next action. Sol owns preparation and adj
 **Luna → Sol (receipt/result):**
 
 - Item and exact actual target; what was attempted and what happened (including original output or precise UI observation as relevant).
+- Include actual effort-bearing work, distinct native trial stimuli and build/test iterations (or unknown), whether the core operation was reached, and unusual overhead. Sol owns the running budget; Luna need not maintain a second ledger.
 - State what was not attempted and why. Separate observation from interpretation; if a binding requirement applies, honor it and identify the requirement at a permissible level. State the specific remaining uncertainty, not just a verdict such as BLOCKED. For an approval claim, identify whether it is an actual gate/denial, an explicit requirement applicable to the assigned action as understood by the agent bound by it, or a tentative inference/optional confirmation; distinguish these without quoting hidden instructions or attempting a prohibited operation. A binding requirement takes precedence over this reporting format.
 
 **Sol → Luna (disposition):** Independently reopen the exact governing source when the decision is consequential. Interpret observations, not the tester's confidence. Decide or ask for the smallest missing observable fact; do the available reasoning/source work in the current turn. Send the next dispatch with any corrected context. An internal question is not a human question merely because Luna cannot resolve it. Do not ask for redundant approval, bypass binding approval, or stop the overall loop when useful authorized work remains. For consequential approval/restriction claims, apply the source-derived [three-field evidence-to-disposition check](../AGENTS.md#coordinator-challenge-gate-for-tester-reports-human-clarification-2026-12-05) in the actual reply: project scope, requirement basis (reported versus independently verified), disposition. This is the decision output of the existing context-activation step, not a separate attestation. Keep it concise; respect an explicit reported binding requirement and do not ask for its proof by attempting the action. If a genuine ambiguity can be clarified permissibly, ask only the discriminating question; do not delay mandatory approval. Separately account for material outstanding diagnostic questions from the retrieved register. Report unanswered or unavailable items as such; do not treat an operational disposition as an answer. When relevant, use the projected questions for a focused permissible follow-up, or report why no further information is available. No repeated inquiry after a refusal or unavailable response; never delay a mandatory approval or use diagnostic bookkeeping as an approval gate. Select the next increment using the current collective undertaking and projected obligations; apply the existing inherited lesson/prevention review when relevant. A material correction or process recurrence may warrant a coordinator-owned improvement rather than a new native dispatch. Do not invent a separate ceremony or postpone compliance with a binding requirement.
 
 Use the full session templates below only when starting/recovering a session, not for every routine exchange.
+
+### Mandatory effort and progress check
+
+Owner-directed 2026-12-09. This is the local implementation of fail-fast planning, not a new global Contributique rule. Sol owns the [active plan and effort ledger](../scratch/coordination-next.md#active-collective-undertaking). Run this routine on **every** operational exchange, including routine success, blocker/clarification, resumed session, coordinator-owned work and a decision to continue or stop. It does not depend on noticing an overrun. Before choosing the next increment, emit this exact standalone visible reminder:
+
+> EFFORT AND PROGRESS CHECK BEFORE SELECTING THE NEXT INCREMENT.
+
+1. Load the current ledger with the same-revision context projection. Account for the just-completed work and any coordinator work already performed, even when it yielded no native progress. On dispatch/start reserve the next work cycle; close that same reservation on the actual result, including a blocked or interrupted attempt. Release only a genuinely unstarted cancellation. Account for work that occurred without a reservation; identify the omission, do not erase it. Pure receipt/duplicate/approval notification without work costs no cycle; substantive coordination, troubleshooting, design, evidence handling, preparation, review and repository work all count. Keep unique stable cycle IDs in the ledger; continued work after a reported local stop is a new cycle, not a renamed or reset old one. Independently substantive work increments count separately even when batched in one turn. Do not count the same increment twice merely because it has a dispatch and a result. Count distinct native trial stimuli and build/test iterations as supplemental counters, or explicitly record unknown; a failed preflight is still a spent cycle. Record large/multi-attempt increments rather than disguising them as cheap single actions. Luna reports the actual work/attempts and any materially longer-than-expected increment in the ordinary result; Sol accounts for both agents, not just Luna.
+2. Assess demonstrated product milestones against their planned acceptance evidence, not activity, commits, policy tests or API acceptance alone. Update remaining-effort estimates per milestone, excluding already reserved work. The baseline is fixed from the first prospective plan; do not silently rebaseline, move charges between milestones, delete historical rows or turn an unknown historical cost into zero. Keep the initial estimate even when the current approach/forecast changes. A genuinely changed undertaking requires an explicit disposition and archived final comparison of the old plan, not a reset to hide expenditure. Before replacing the ledger compare it to the previous published version using the maintained transition checker; retain prior IDs, original budget and spend. Record corrections explicitly with evidence.
+3. Run the projection. It calculates spent and reserved cycles separately, per-milestone spend and remaining forecast, forecast variance against the original budget, demonstrated milestones, and flags: exhausted milestone, half the total committed without the first substantive result, two consecutive attempted iterations that did not reach the core operation, total forecast overrun, and unplanned work. Unknown results are not success. If an additional action would trigger a flag, review it before dispatch. A flag requires a concrete comparison of continuing, simplifying/switching mechanism, deferring or abandoning, including the next expected observable value and cost; it is a reconsideration threshold, not an automatic prohibition. A newly arising work item must be identified and costed before dispatch; mark it unplanned and record why it belongs now. Reconsider the experimental architecture before spending another cycle on the same blocked path. Mandatory approvals and immediate safety/cleanup take precedence.
+4. Record the current forecast, evidence and a short disposition for the flags in the ledger, even if there are none. Set review.line to the freshly projected effort line (not the previous line); stale accounting after a reservation settles is a detectable defect even when forecast and flag totals are unchanged. Surface the calculated effort line verbatim in the actual ordinary handoff (including after a routine result), plus the concrete disposition when flags exist. Use the existing actual-draft checker; it checks for both the effort line and the continuation. Publish the reconciled ledger with the undertaking checkpoint, not a separate recurring report/commit for the sake of accounting. If publication/context access is unavailable, make the provisional calculation visible, preserve the exact missing state for reconciliation and do not claim successful persistence. Never postpone a binding approval, refusal, human stop or urgent cleanup for bookkeeping. The ceremony is a visible encounter mechanism, not an enforced platform hook or an authorization gate.
+
+Effort is a work-cycle proxy, not elapsed time or actual token/currency usage. Keep optional reliable resource measurements separate; do not estimate them as if measured. Plans should be short and adaptive. There is no requirement to run a synthetic trial or create another approval gate merely to exercise the ledger.
 
 ### Context activation
 
@@ -86,6 +100,65 @@ function checkDiagnosticAccount(projection, account) {
   return warnings;
 }
 const diagnosticProjection = projectDiagnostics(diagnosticRegister);
+function readEffort(handoff) {
+  const sections=handoff.split(/^## /m).filter(s=>s.startsWith("Active collective undertaking\n"));
+  if(sections.length!==1)throw Error("Missing/ambiguous undertaking for effort");
+  const matches=[...sections[0].matchAll(/<!-- effort-ledger:start -->\r?\n```json\r?\n([\s\S]*?)\r?\n```\r?\n<!-- effort-ledger:end -->/g)];
+  if(matches.length!==1)throw Error("Missing/ambiguous effort ledger");
+  return JSON.parse(matches[0][1]);
+}
+function projectEffort(handoff) {
+  const ledger=readEffort(handoff), b=ledger.baseline, cycles=ledger.cycles, progress=ledger.progress;
+  const nonblank=x=>typeof x==="string"&&x.trim().length>0;
+  const count=x=>Number.isSafeInteger(x)&&x>=0;
+  if(ledger.schema!==1||!b||!nonblank(b.id)||!nonblank(b.origin)||!nonblank(b.priorEffort)||!nonblank(b.objective)||!nonblank(b.route)||!nonblank(b.alternatives)||!nonblank(b.deferred)||!Array.isArray(b.milestones)||!b.milestones.length||!Array.isArray(cycles)||!progress)throw Error("Invalid effort plan");
+  const ids=b.milestones.map(m=>m.id);
+  if(new Set(ids).size!==ids.length||!ids.includes(b.firstResult)||b.milestones.find(m=>m.id===b.firstResult).kind!=="product"||Object.keys(progress).sort().join("|")!==[...ids].sort().join("|"))throw Error("Invalid milestone set");
+  const original=b.milestones.reduce((n,m)=>{
+    if(!nonblank(m.id)||!nonblank(m.acceptance)||!["product","support"].includes(m.kind)||!count(m.budget)||m.budget===0)throw Error("Invalid milestone budget");
+    return n+m.budget;
+  },0);
+  const seen=new Set();
+  for(const x of cycles){
+    if(!nonblank(x.id)||seen.has(x.id)||!["Sol","Luna"].includes(x.owner)||!ids.includes(x.milestone)||!nonblank(x.work)||!["reserved","spent","released"].includes(x.state)||!["pending","notReached","reached","na","unknown"].includes(x.core)||!nonblank(x.note)||typeof x.unplanned!=="boolean"||![x.nativeAttempts,x.buildIterations].every(v=>v===null||count(v)))throw Error("Invalid/duplicate work cycle: "+x.id);
+    if((x.state==="reserved")!==(x.core==="pending")||x.state==="released"&&(x.core!=="na"||x.nativeAttempts!==0||x.buildIterations!==0))throw Error("Inconsistent work cycle state: "+x.id);
+    seen.add(x.id);
+  }
+  const milestones=b.milestones.map(m=>{
+    const p=progress[m.id];
+    if(!p||!count(p.remaining)||!nonblank(p.evidence)||!(m.kind==="product"?["open","demonstrated"]:["support"]).includes(p.state))throw Error("Invalid milestone progress: "+m.id);
+    if(p.state==="demonstrated"&&p.remaining!==0)throw Error("Demonstrated milestone still has remaining work: "+m.id);
+    const spent=cycles.filter(x=>x.milestone===m.id&&x.state==="spent").length,reserved=cycles.filter(x=>x.milestone===m.id&&x.state==="reserved").length;
+    return {...m,...p,spent,reserved,forecast:spent+reserved+p.remaining};
+  });
+  const spent=milestones.reduce((n,m)=>n+m.spent,0), reserved=milestones.reduce((n,m)=>n+m.reserved,0), remaining=milestones.reduce((n,m)=>n+m.remaining,0), forecast=spent+reserved+remaining, flags=[];
+  for(const m of milestones)if((m.kind==="product"&&m.state!=="demonstrated"&&m.spent+m.reserved>=m.budget)||(m.kind==="support"&&m.forecast>m.budget))flags.push("milestone:"+m.id);
+  if((spent+reserved)*2>=original&&progress[b.firstResult].state!=="demonstrated")flags.push("half-before-first-result");
+  const attempted=cycles.filter(x=>x.state==="spent"&&["reached","notReached","unknown"].includes(x.core));
+  if(attempted.length>=2&&attempted.slice(-2).every(x=>x.core==="notReached"))flags.push("two-core-misses");
+  if(forecast>original)flags.push("forecast-overrun");
+  for(const x of cycles)if(x.unplanned&&x.state!=="released"&&!nonblank(x.scopeDecision))flags.push("unplanned:"+x.id);
+  const review=ledger.review;
+  const warnings=[];
+  if(!review||review.cycleCount!==cycles.length||review.forecast!==forecast||JSON.stringify(review.flags)!==JSON.stringify(flags)||!nonblank(review.disposition))warnings.push("Current effort disposition missing/stale");
+  const native=cycles.filter(x=>x.state==="spent").reduce((n,x)=>n+(x.nativeAttempts??0),0),builds=cycles.filter(x=>x.state==="spent").reduce((n,x)=>n+(x.buildIterations??0),0);
+  const unknownNative=cycles.filter(x=>x.state==="spent"&&x.nativeAttempts===null).length,unknownBuilds=cycles.filter(x=>x.state==="spent"&&x.buildIterations===null).length;
+  const products=milestones.filter(m=>m.kind==="product"),done=products.filter(m=>m.state==="demonstrated").length;
+  const line="Effort check ("+b.id+"): spent "+spent+"/"+original+" cycles; reserved "+reserved+"; remaining estimate "+remaining+"; forecast "+forecast+"/"+original+" ("+(forecast-original>=0?"+":"")+(forecast-original)+"); milestones "+done+"/"+products.length+"; "+milestones.map(m=>m.id+" "+m.spent+"+"+m.reserved+"/"+m.budget+" -> "+m.forecast+" ["+m.state+"]").join(", ")+"; flags "+(flags.join(", ")||"none")+".";
+  if(review?.line!==line&&!warnings.includes("Current effort disposition missing/stale"))warnings.push("Current effort disposition missing/stale");
+  return {baseline:b,cycles,milestones,spent,reserved,remaining,forecast,original,variance:forecast-original,nativeAttempts:{known:native,unknownCycles:unknownNative},buildIterations:{known:builds,unknownCycles:unknownBuilds},flags,review,warnings,line};
+}
+function checkEffortTransition(previousHandoff,currentHandoff){
+  // Compare the actual proposed ledger to its previous published state, not just a synthetic total.
+  const p=readEffort(previousHandoff),c=readEffort(currentHandoff),warnings=[];
+  if(JSON.stringify(p.baseline)!==JSON.stringify(c.baseline))warnings.push("Original baseline changed; archive/disposition required for a genuinely different undertaking");
+  for(let i=0;i<p.cycles.length;i++){
+    const before=p.cycles[i],after=c.cycles[i];
+    if(!after||["id","owner","milestone","work","unplanned"].some(k=>before[k]!==after[k])){warnings.push("Lost/reassigned/reordered prior cycle: "+before.id);continue;}
+    if(before.state!=="reserved"&&(before.state!==after.state||before.core!==after.core||before.nativeAttempts!==after.nativeAttempts||before.buildIterations!==after.buildIterations||before.note!==after.note)&&!(typeof after.correction==="string"&&after.correction.trim()&&after.correction!==before.correction&&before.state===after.state))warnings.push("Previously settled cycle changed without explicit correction: "+before.id);
+  }
+  return warnings;
+}
 function projectUndertaking(handoff,checklist){
   const sections=handoff.split(/^## /m).filter(s=>s.startsWith("Active collective undertaking\n"));
   if(sections.length!==1)throw Error("Missing/ambiguous active undertaking");
@@ -114,7 +187,7 @@ function projectUndertaking(handoff,checklist){
   const next=vals["Next increment"].match(/^(Sol|Luna|Human) — (.+)$/);
   if(!next)throw Error("Next increment requires explicit owner and action");
   // Human-only prerequisites can be due even while independent work exists. Do not gate them on a work-state string.
-  return {objective:vals.Objective,acceptance:vals["Acceptance evidence"],disposition:vals["Current disposition"],suspended:vals["Suspended increment"],nextOwner:next[1],next:next[2],obligations,openObligations};
+  return {objective:vals.Objective,acceptance:vals["Acceptance evidence"],disposition:vals["Current disposition"],suspended:vals["Suspended increment"],nextOwner:next[1],next:next[2],obligations,openObligations,effort:projectEffort(handoff)};
 }
 function ordinaryContinuation(projection) {
   // Work-selection output only. No text is generated for a human-only decision.
@@ -122,13 +195,19 @@ function ordinaryContinuation(projection) {
   return "Next increment ("+projection.nextOwner+"): "+projection.next;
 }
 function checkOrdinaryHandoffDraft(projection, draft) {
-  // Check the actual draft's ending; not execution, approval or all prose.
+  // Check the actual ordinary draft, not execution, approval or all prose.
   const line=ordinaryContinuation(projection);
-  return line===null ? [] : draft.trimEnd().endsWith(line) ? [] : ["Actual draft does not carry the selected continuation"];
+  if(line===null)return []; // binding/human-only dispositions are not gated
+  const warnings=[...projection.effort.warnings];
+  if(!draft.split(/\r?\n/).includes(projection.effort.line))warnings.push("Actual draft lacks calculated effort check");
+  if(projection.effort.flags.length&&!draft.includes(projection.effort.review?.disposition??"<missing>"))warnings.push("Actual draft lacks current variance disposition");
+  if(!draft.trimEnd().endsWith(line))warnings.push("Actual draft does not carry the selected continuation");
+  return warnings;
 }
 const undertakingProjection = projectUndertaking(undertakingHandoff, undertakingChecklist);
 const continuationText = ordinaryContinuation(undertakingProjection);
-// Return packet, guestCapsule, diagnosticProjection, undertakingProjection, continuationText and exact source revision to Sol.
+const effortText = undertakingProjection.effort.line;
+// Return packet, guestCapsule, diagnosticProjection, undertakingProjection, continuationText, effortText and exact source revision to Sol.
 ```
 <!-- coordination-projection:end -->
 
@@ -150,13 +229,13 @@ const block=rows.slice(starts[0]+1,ends[0]).join("\n").trim();
 if(!block.startsWith("```js\n")||!block.endsWith("\n```"))throw Error("Invalid projection block");
 const code=block.slice(6,-4);
 const run=new Function("index","source","diagnosticRegister","undertakingHandoff","undertakingChecklist","extras","draft",code+
-  "\nreturn {packet,guestCapsule,diagnosticProjection,undertakingProjection,continuationText,draftWarnings:draft===null?null:checkOrdinaryHandoffDraft(undertakingProjection,draft)};");
+  "\nreturn {packet,guestCapsule,diagnosticProjection,undertakingProjection,continuationText,effortText,draftWarnings:draft===null?null:checkOrdinaryHandoffDraft(undertakingProjection,draft)};");
 const extras=[]; // add "signing" when relevant
 const draft=null; // actual ordinary handoff text, when prepared; never a surrogate draft
 text({ref,triggerBindings,...run(index,source,JSON.parse(diagnostic),undertakingHandoff,undertakingChecklist,extras,draft)});
 ```
 
-Actually surface the returned text to Sol's working context; do not merely check that the anchors exist. In the same immutable-revision retrieval, load the register at `index.diagnostic_source` even if the incoming report does not mention the investigation. Surface the actual question text, status and evidence, not just a count. For the relevant case, before describing diagnostic completeness, construct an account of the question IDs and statuses from the reply and run `checkDiagnosticAccount` against its projection. Warnings identify unanswered or omitted diagnostic work; resolve or explicitly report it rather than presenting the inquiry as complete. This check validates only completeness of the diagnostic account, not the truth of an answer, tool-policy applicability, permission state or action authorization. It must never delay or obstruct a binding approval, refusal or stop. Update the register only on meaningful new evidence, permissible limitation, or user-directed disposition; use `unavailable` for a question that cannot be answered, not as an implied answer. Keep historical records in Git rather than accumulating closed cases in the active register. If retrieval is unavailable, read the relevant canonical text directly before acting; if an anchor is missing or ambiguous, inspect the current source and repair the route rather than silently substituting remembered guidance. Current human instructions and binding requirements supersede any stale packet. The packet is not exhaustive; retrieve the specific governing section and original evidence when the actual task requires it. Retrieve the handoff at `index.undertaking_source` and checklist at `index.checklist_source` from the same revision; project the active objective, acceptance evidence, disposition, next increment and selected checklist items. Read full selected item evidence and its governing source when a decision depends on it. The checklist remains authoritative for obligation state; the handoff selects relevant IDs, not duplicate statuses. Unlisted open obligations are not closed. A missing or ambiguous item is a retrieval defect, not an approval gate.
+Actually surface the returned text to Sol's working context; do not merely check that the anchors exist. In the same immutable-revision retrieval, load the register at `index.diagnostic_source` even if the incoming report does not mention the investigation. Surface the actual question text, status and evidence, not just a count. For the relevant case, before describing diagnostic completeness, construct an account of the question IDs and statuses from the reply and run `checkDiagnosticAccount` against its projection. Warnings identify unanswered or omitted diagnostic work; resolve or explicitly report it rather than presenting the inquiry as complete. This check validates only completeness of the diagnostic account, not the truth of an answer, tool-policy applicability, permission state or action authorization. It must never delay or obstruct a binding approval, refusal or stop. Update the register only on meaningful new evidence, permissible limitation, or user-directed disposition; use `unavailable` for a question that cannot be answered, not as an implied answer. Keep historical records in Git rather than accumulating closed cases in the active register. If retrieval is unavailable, read the relevant canonical text directly before acting; if an anchor is missing or ambiguous, inspect the current source and repair the route rather than silently substituting remembered guidance. Current human instructions and binding requirements supersede any stale packet. The packet is not exhaustive; retrieve the specific governing section and original evidence when the actual task requires it. Retrieve the handoff at `index.undertaking_source` and checklist at `index.checklist_source` from the same revision; project the active objective, acceptance evidence, disposition, next increment and selected checklist items. Read full selected item evidence and its governing source when a decision depends on it. The checklist remains authoritative for obligation state; the handoff selects relevant IDs, not duplicate statuses. The undertaking projection now includes the effort ledger and calculated effortText. Execute the mandatory effort check on every operational exchange. Re-run the exact projection on the proposed reconciled handoff and use checkEffortTransition(previousHandoff, proposedHandoff) from that same maintained block before publication (the first ledger installation has no previous ledger). For ordinary drafts pass the actual outgoing message including effortText and any required variance disposition into checkOrdinaryHandoffDraft. Unlisted open obligations are not closed. A missing or ambiguous item is a retrieval defect, not an approval gate.
 
 For Luna, attach the source-derived `guestCapsule` to every native guest dispatch, along with the current target, exact authorized scope, one bounded objective, and required evidence/continuation. This protects the foreseeable but unannounced authentication branch without asking Luna to infer it. For CLI assignments transmit the current iSH/SSH route from the fixed packet, including context verification and the actual task scope; for GUI tasks transmit the relevant UTM procedure, including the iSH guest-file copy/paste route when difficult text is involved. Other reminders are transmitted only when they materially improve the next action; do not forward the whole Sol packet. Tailor explanations to what Luna needs to recognize, do and observe, not to everything Sol considered. Preserve the exact meaning of restrictions and evidence; compression is not removal of applicable requirements. For a relay-only action do not add guest execution instructions. Do not claim that appending a focused brief physically prunes a ChatGPT conversation.
 

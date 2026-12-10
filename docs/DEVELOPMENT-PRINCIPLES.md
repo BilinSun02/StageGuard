@@ -62,6 +62,10 @@ When an experiment succeeds:
 
 When an experiment fails, retain the concise failure evidence and revert or revise it. Do not preserve a failed design merely because it has accumulated reviews or tests.
 
+## Plan and track experimental effort
+
+Before a substantive undertaking, state the desired observable result, expected route, alternatives, milestone budgets and reconsideration conditions. Keep a fixed original estimate and compare actual progress and expenditure throughout the work, including unsuccessful preparation and coordination. A short action is not fail-fast if the overall undertaking is not converging. StageGuard's concrete [mandatory effort and progress check](HANDOFF-TEMPLATES.md#mandatory-effort-and-progress-check) runs at each operational exchange using the active undertaking ledger. Keep it lightweight; estimates are working budgets for reconsideration, not promises or authority to expand scope.
+
 ## Lightweight evidence, not paperwork
 
 For each meaningful experiment, record enough to reproduce and interpret it:
