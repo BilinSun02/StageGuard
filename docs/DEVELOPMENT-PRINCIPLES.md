@@ -40,7 +40,7 @@ The minimum containment remains:
 - Keep experimental bypasses in the experimental build. Never silently carry them into the production candidate.
 - Do not use this policy to bypass macOS permission controls or to authorize changes to the host, a protected guest, signing/deployment state or released software.
 
-Within a task that explicitly assigns work in the disposable VM, routine reversible edits, builds, launches and retries are part of the experiment; they should not require a new approval for every iteration. Stop and seek direction when the next action crosses the task's environment, permission, guest-interaction or deployment boundary.
+Ordinary reversible iterations are part of the experiment. The owner performs native testing directly; identify any actual environment, permission or deployment boundary before requesting a test.
 
 ## Keep the experiment simple
 
@@ -61,6 +61,10 @@ When an experiment succeeds:
 - Verify the production path separately; an experimental success is not automatic release or deployment acceptance.
 
 When an experiment fails, retain the concise failure evidence and revert or revise it. Do not preserve a failed design merely because it has accumulated reviews or tests.
+
+## Keep effort proportional to learning
+
+For substantial work, identify the next observable result and a reasonable effort budget. Reassess when preparation does not produce product progress. Compare continuing, simplifying, switching routes, deferring or abandoning; revisit earlier alternatives when evidence changes. Make the next useful development change or give the owner a focused test. Keep estimates lightweight; no recurring per-exchange ledger or routine plan approval is needed. Binding requirements and actual environment boundaries remain controlling.
 
 ## Lightweight evidence, not paperwork
 
@@ -88,7 +92,7 @@ In particular, this document does not itself authorize:
 - Deployment to a protected host or guest, merging into a production branch, or releasing software.
 - Destructive actions outside the explicitly designated disposable environment.
 
-Ask for the relevant authorization when an experiment needs to cross one of those boundaries. Do not pause ordinary reversible iterations inside an explicitly assigned disposable VM merely to seek repeated approval.
+Ask for relevant authorization when crossing a boundary. The owner runs native tests; avoid redundant approvals for routine engineering decisions.
 
 ## Working rule
 
