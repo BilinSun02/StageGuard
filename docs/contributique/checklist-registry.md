@@ -1,12 +1,13 @@
 # StageGuard local trigger registry
 
-Compose with the applicable [Contributique global trigger registry](https://github.com/BilinSun02/contributique/blob/main/docs/checklist-registry.md) and [undertaking schema](https://github.com/BilinSun02/contributique/blob/main/docs/undertaking-checklists.md). The current integration installs no new local trigger identities. Do not invent entries merely to populate this extension.
+Compose the applicable [Contributique trigger registry](https://github.com/BilinSun02/contributique/blob/main/docs/checklist-registry.md) and [undertaking schema](https://github.com/BilinSun02/contributique/blob/main/docs/undertaking-checklists.md). No additional local trigger identities are installed.
 
 ## Global-trigger bindings
 
-- CHK-LESSON-RECURRENCE and CHK-PREVENTIVE-MECHANISM-MISS: consult the local authorization, input recovery and handoff owners in [AGENTS.md](../../AGENTS.md) and [HANDOFF-TEMPLATES.md](../HANDOFF-TEMPLATES.md). A repeated escalation after a documented guest procedure is a prevention-effectiveness problem, not evidence that another duplicate instruction will solve it. Close on a concrete disposition of the existing mechanism.
-- CHK-BUGFIX-CAUSE: a concrete failed collaboration behavior is a workflow defect as well as a candidate lesson. At undertaking selection, identify its producer, compare the observed and counterfactual decision paths, and record a regression oracle at the actual consequence point. Use the inherited close condition; a checklist title, successful retrieval or self-attestation is not that oracle.
-- CHK-SCOPE-TRANSITION: when explicitly rethinking collaboration architecture, reconstruct a clean-start workflow around the chosen deliverable and justify each retained decision boundary. Keep the necessary native-execution, authorization and publication boundaries; collapse historical-only competing workflow authority. Record the boundary disposition in the existing undertaking checklist.
-- Encounter route: during the existing operational context activation, consult these bindings and the applicable inherited triggers using the observed report and planned work, before deciding on a repair. On a match, use the inherited activation and checklist contract. Select concrete work/close conditions from the checklist, preserve unresolved items, and verify actual resulting evidence. Do not create a telemetry event merely for a routine handoff; do not substitute this bookkeeping for a mandatory approval or stop.
-- CHK-MERGEABLE-BRANCH: keep experimental evidence and meaningful unique trajectories; no retirement or merge is authorized by a checklist item alone.
-- CHK-DOC-ROUTING: reconcile entry points, integration manifest and local owners when contributor routing changes.
+- CHK-LESSON-RECURRENCE / CHK-PREVENTIVE-MECHANISM-MISS: check existing inherited and local prevention; review actual effectiveness and choose proportionate changes.
+- CHK-BUGFIX-CAUSE: diagnose the producer of an observed failure and verify the changed consequence, not a proxy.
+- CHK-SCOPE-TRANSITION: reconsider boundaries when requirements change; retain only boundaries with current product, authorization or evidence justification.
+- CHK-MERGEABLE-BRANCH: preserve meaningful experimental trajectories; integration/retirement requires the actual repository decision.
+- CHK-DOC-ROUTING: reconcile entry points, manifest and local owners when documentation changes.
+
+Record applicable activations and concrete obligations in the branch-local undertaking checklist under the inherited contract. No extra recurring project-specific checks.

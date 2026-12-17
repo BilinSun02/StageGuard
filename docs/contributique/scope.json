@@ -8,7 +8,7 @@
     "stageguard.deployment-shape": "native-macos-desktop",
     "stageguard.validation-environment": "macos-native-and-portable-policy",
     "stageguard.containment-boundary": "disposable-guest-separate-host",
-    "stageguard.contributor-coordination": "owner-directed-coder-tester",
+    "stageguard.contributor-coordination": "direct-owner-testing",
     "stageguard.input-fidelity": "observed-unreliable-guest-input",
     "stageguard.publication-shape": "public-repo-isolated-experiments",
     "stageguard.experimental-policy": "vm-first-fail-fast",
@@ -74,17 +74,17 @@
     },
     {
       "id": "stageguard.contributor-coordination",
-      "label": "Contributor coordination",
-      "description": "Evidence and tool access differ between contributors.",
+      "label": "Contributor arrangement",
+      "description": "How development and native test evidence are obtained.",
       "chunks": [
         {
           "id": "all",
-          "label": "All contributor coordination contexts",
+          "label": "All contributor arrangements",
           "parents": []
         },
         {
-          "id": "owner-directed-coder-tester",
-          "label": "Owner-directed coordinator/coder and separate Computer Use tester",
+          "id": "direct-owner-testing",
+          "label": "Coding assistant develops; owner performs native tests directly",
           "parents": [
             "all"
           ]
